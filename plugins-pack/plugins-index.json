@@ -3,7 +3,7 @@
   "repository": "s3lfcod3r/selfdashboard",
   "ref": "main",
   "basePath": "plugins-pack",
-  "generatedAt": "2026-11-27T23:09:55.804Z",
+  "generatedAt": "2026-12-02T13:32:57.526Z",
   "plugins": [
     {
       "id": "adguard",
@@ -894,6 +894,32 @@
         "plugin.json",
         "widget.js"
       ]
+    },
+    {
+      "id": "selfbike-kv",
+      "name": "SelfBike KV-Verbrauch",
+      "description": "Zeigt den täglichen Cloudflare-KV-Verbrauch des SelfBike-Workers: wie voll das Free-Tier-Tageslimit ist und woran es hängt (Seitenaufrufe vs. Auslesungen). Braucht den Admin-Schlüssel. API: /api/plugins/selfbike-kv.",
+      "version": "1.0.0",
+      "author": "SelfDashboard",
+      "category": "system",
+      "icon": "📊",
+      "defaultLayout": {
+        "w": 3,
+        "h": 3,
+        "minW": 2,
+        "minH": 2
+      },
+      "readCache": {
+        "methods": [
+          "POST"
+        ]
+      },
+      "files": [
+        "plugin.json",
+        "widget.js",
+        "server.mjs"
+      ],
+      "hasServer": true
     },
     {
       "id": "selfmailer",
