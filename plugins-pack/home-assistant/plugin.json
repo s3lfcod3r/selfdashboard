@@ -2,7 +2,7 @@
   "id": "home-assistant",
   "name": "Home Assistant",
   "description": "Ausgewählte Home-Assistant-Entitäten (Sensoren, Schalter …) per Long-Lived Token. (Beta)",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "author": "SelfDashboard",
   "category": "utility",
   "icon": "🏠",

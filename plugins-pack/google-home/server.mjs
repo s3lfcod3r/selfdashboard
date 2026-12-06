@@ -4,6 +4,41 @@ async function logPluginApiFailure(pluginId, operation, message, detail) {
   console.error(`[SelfDashboard][${pluginId}] ${operation}: ${message}${extra}`);
 }
 
+// plugins-pack/_shared/plugin-owner.ts
+import { createHash } from "node:crypto";
+import { access, rename } from "node:fs/promises";
+function requestOwner(req) {
+  const userId = (req.headers.get("x-sd-user-id") ?? "").trim();
+  const role = (req.headers.get("x-sd-role") ?? "").trim();
+  const kiosk = req.headers.get("x-sd-kiosk") === "1";
+  return { userId, mayAdoptLegacy: !userId || role === "admin" || kiosk };
+}
+function ownedKey(owner, id) {
+  return createHash("sha256").update(`${owner.userId}\0${id}`).digest("hex").slice(0, 24);
+}
+async function exists(path) {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function resolveOwnedKey(owner, id, legacyKey2, pathForKey) {
+  const key = ownedKey(owner, id);
+  if (!owner.mayAdoptLegacy) return key;
+  const newPath = pathForKey(key);
+  if (await exists(newPath)) return key;
+  const oldPath = pathForKey(legacyKey2);
+  if (await exists(oldPath)) {
+    try {
+      await rename(oldPath, newPath);
+    } catch {
+    }
+  }
+  return key;
+}
+
 // plugins-pack/_shared/secret-crypto.ts
 import { randomBytes, createCipheriv, createDecipheriv, scryptSync } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
@@ -223,27 +258,11 @@ var BLOCKED_HOSTNAMES = /* @__PURE__ */ new Set([
   "metadata.google",
   "instance-data"
 ]);
-function isAlwaysBlockedIp(ip) {
-  if (net2.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number);
-    if (a === 127) return true;
-    if (a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    return false;
-  }
-  if (net2.isIPv6(ip)) {
-    const normalized = ip.toLowerCase();
-    if (normalized === "::1") return true;
-    if (normalized.startsWith("fe80:")) return true;
-    if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true;
-    const embedded = embeddedIpv4(normalized);
-    if (embedded) return isAlwaysBlockedIp(embedded);
-  }
-  return false;
+function ipv4Octets(ip) {
+  if (!net2.isIPv4(ip)) return null;
+  return ip.split(".").map(Number);
 }
-function embeddedIpv4(normalizedV6) {
-  if (!normalizedV6.startsWith("::ffff:")) return null;
-  const rest = normalizedV6.slice("::ffff:".length);
+function hexPairToIpv4(rest) {
   if (net2.isIPv4(rest)) return rest;
   const hex = rest.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
   if (!hex) return null;
@@ -251,12 +270,48 @@ function embeddedIpv4(normalizedV6) {
   const lo = parseInt(hex[2], 16);
   return `${hi >> 8 & 255}.${hi & 255}.${lo >> 8 & 255}.${lo & 255}`;
 }
+function embeddedIpv4(normalizedV6) {
+  for (const prefix of ["::ffff:", "64:ff9b::", "::"]) {
+    if (normalizedV6.startsWith(prefix)) {
+      const v4 = hexPairToIpv4(normalizedV6.slice(prefix.length));
+      if (v4) return v4;
+    }
+  }
+  return null;
+}
+function isAlwaysBlockedIp(ip) {
+  const o = ipv4Octets(ip);
+  if (o) {
+    const [a, b] = o;
+    if (a === 0 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (net2.isIPv6(ip)) {
+    const v6 = ip.toLowerCase();
+    if (v6 === "::" || v6 === "::1") return true;
+    if (/^fe[89ab]/.test(v6)) return true;
+    if (v6.startsWith("ff")) return true;
+    if (v6.startsWith("fc") || v6.startsWith("fd")) return true;
+    const embedded = embeddedIpv4(v6);
+    if (embedded) return isAlwaysBlockedIp(embedded);
+  }
+  return false;
+}
 function isPrivateLanIp(ip) {
-  if (!net2.isIPv4(ip)) return false;
-  const [a, b] = ip.split(".").map(Number);
+  let o = ipv4Octets(ip);
+  if (!o && net2.isIPv6(ip)) {
+    const embedded = embeddedIpv4(ip.toLowerCase());
+    o = embedded ? ipv4Octets(embedded) : null;
+  }
+  if (!o) return false;
+  const [a, b] = o;
   if (a === 10) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
   return false;
 }
 function isTruthyEnv(v) {
@@ -264,8 +319,12 @@ function isTruthyEnv(v) {
   return s === "1" || s === "true" || s === "yes";
 }
 function blockPrivateLanUrls() {
-  if (isTruthyEnv(process.env.SELFDASHBOARD_ALLOW_PRIVATE_URLS)) return false;
-  return true;
+  return !isTruthyEnv(process.env.SELFDASHBOARD_ALLOW_PRIVATE_URLS);
+}
+function ipBlockReason(ip) {
+  if (isAlwaysBlockedIp(ip)) return "blocked_ip";
+  if (blockPrivateLanUrls() && isPrivateLanIp(ip)) return "private_ip_blocked";
+  return null;
 }
 var UnsafeOutboundUrlError = class extends Error {
   constructor(message) {
@@ -273,6 +332,9 @@ var UnsafeOutboundUrlError = class extends Error {
     this.name = "UnsafeOutboundUrlError";
   }
 };
+function hostOf(u) {
+  return u.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+}
 function assertSafeOutboundUrl(urlStr) {
   let u;
   try {
@@ -283,26 +345,22 @@ function assertSafeOutboundUrl(urlStr) {
   if (u.protocol !== "http:" && u.protocol !== "https:") {
     throw new UnsafeOutboundUrlError("unsupported_protocol");
   }
-  const host = u.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  const host = hostOf(u).replace(/\.$/, "");
   if (!host) throw new UnsafeOutboundUrlError("missing_host");
   if (BLOCKED_HOSTNAMES.has(host)) throw new UnsafeOutboundUrlError("blocked_host");
   if (host.endsWith(".local") || host.endsWith(".internal")) {
     throw new UnsafeOutboundUrlError("blocked_host");
   }
-  const ipVersion = net2.isIP(host);
-  if (ipVersion) {
-    if (isAlwaysBlockedIp(host)) throw new UnsafeOutboundUrlError("blocked_ip");
-    if (blockPrivateLanUrls() && isPrivateLanIp(host)) {
-      throw new UnsafeOutboundUrlError("private_ip_blocked");
-    }
+  if (net2.isIP(host)) {
+    const reason = ipBlockReason(host);
+    if (reason) throw new UnsafeOutboundUrlError(reason);
     return;
   }
   if (host.endsWith(".localhost")) throw new UnsafeOutboundUrlError("blocked_host");
 }
 async function assertSafeOutboundUrlResolved(urlStr) {
   assertSafeOutboundUrl(urlStr);
-  const u = new URL(urlStr);
-  const host = u.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  const host = hostOf(new URL(urlStr));
   if (net2.isIP(host)) return;
   let addrs;
   try {
@@ -312,20 +370,32 @@ async function assertSafeOutboundUrlResolved(urlStr) {
   }
   if (addrs.length === 0) throw new UnsafeOutboundUrlError("dns_lookup_failed");
   for (const { address } of addrs) {
-    if (isAlwaysBlockedIp(address)) throw new UnsafeOutboundUrlError("blocked_ip_resolved");
-    if (blockPrivateLanUrls() && isPrivateLanIp(address)) {
-      throw new UnsafeOutboundUrlError("private_ip_blocked");
-    }
+    const reason = ipBlockReason(address);
+    if (reason) throw new UnsafeOutboundUrlError(reason === "blocked_ip" ? "blocked_ip_resolved" : reason);
   }
+}
+var CREDENTIAL_HEADER_RE = /auth|token|key|secret|pass|cookie|session|csrf|sid/i;
+function withoutCredentialHeaders(headers) {
+  const h = new Headers(headers);
+  const names = [];
+  h.forEach((_v, name) => names.push(name));
+  for (const name of names) if (CREDENTIAL_HEADER_RE.test(name)) h.delete(name);
+  return h;
 }
 async function fetchWithSsrfGuard(urlStr, init, maxRedirects = 5) {
   assertUpstreamHostUp(urlStr);
   await assertSafeOutboundUrlResolved(urlStr);
   let current = urlStr;
+  let reqInit = { ...init };
+  const dispatcher = ssrfDispatcher();
   for (let hop = 0; hop <= maxRedirects; hop++) {
     let resp;
     try {
-      resp = await fetch(current, { ...init, redirect: "manual" });
+      resp = await fetch(current, {
+        ...reqInit,
+        redirect: "manual",
+        ...dispatcher ? { dispatcher } : {}
+      });
     } catch (e) {
       noteUpstreamError(current, e);
       throw e;
@@ -334,16 +404,32 @@ async function fetchWithSsrfGuard(urlStr, init, maxRedirects = 5) {
     if (resp.status < 300 || resp.status >= 400) return resp;
     const location = resp.headers.get("location");
     if (!location) return resp;
-    current = new URL(location, current).href;
-    await assertSafeOutboundUrlResolved(current);
+    const next = new URL(location, current);
+    await assertSafeOutboundUrlResolved(next.href);
+    if (next.origin !== new URL(current).origin) {
+      reqInit = { ...reqInit, headers: withoutCredentialHeaders(reqInit.headers) };
+    }
+    const method = (reqInit.method ?? "GET").toUpperCase();
+    if (resp.status === 303 || (resp.status === 301 || resp.status === 302) && method === "POST") {
+      reqInit = { ...reqInit, method: "GET", body: void 0 };
+    }
+    current = next.href;
   }
   throw new UnsafeOutboundUrlError("too_many_redirects");
 }
+function ssrfDispatcher() {
+  const bridge = globalThis.__selfDashboardSsrf;
+  try {
+    return bridge?.dispatcher?.() ?? null;
+  } catch {
+    return null;
+  }
+}
 
 // plugins-pack/google-home/server.ts
-import { mkdir, readFile, rename, writeFile, unlink } from "node:fs/promises";
+import { mkdir, readFile, rename as rename2, writeFile, unlink } from "node:fs/promises";
 import { join as join3 } from "node:path";
-import { randomBytes as randomBytes2, createHash } from "node:crypto";
+import { randomBytes as randomBytes2, createHash as createHash2 } from "node:crypto";
 var dynamic = "force-dynamic";
 var AUTH_BASE = "https://nestservices.google.com/partnerconnections";
 var TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -355,10 +441,14 @@ function storeDir() {
   return join3(dataDir(), "google-home");
 }
 function storeKey(projectId, clientId) {
-  return createHash("sha256").update(`${projectId.trim()}:${clientId.trim()}`).digest("hex").slice(0, 24);
+  return createHash2("sha256").update(`${projectId.trim()}:${clientId.trim()}`).digest("hex").slice(0, 24);
 }
 function storePath(key) {
   return join3(storeDir(), `${key}.json`);
+}
+function keyFor(body, projectId, clientId) {
+  const owner = body.owner ?? { userId: "", mayAdoptLegacy: false };
+  return resolveOwnedKey(owner, `${projectId.trim()}:${clientId.trim()}`, storeKey(projectId, clientId), storePath);
 }
 async function readStore(key) {
   try {
@@ -376,7 +466,7 @@ async function writeStore(key, data) {
   data.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
   await writeFile(tmp, `${JSON.stringify(data)}
 `, "utf8");
-  await rename(tmp, path);
+  await rename2(tmp, path);
 }
 async function deleteStore(key) {
   try {
@@ -539,7 +629,7 @@ async function handleBegin(body) {
   if (!projectId || !clientId || !secret) return jsonResponse({ error: "missing_credentials" }, 400);
   if (!/^[a-z0-9-]{6,}$/i.test(projectId)) return jsonResponse({ error: "invalid_project" }, 400);
   if (!/^https?:\/\//i.test(redirectUri)) return jsonResponse({ error: "invalid_redirect" }, 400);
-  const key = storeKey(projectId, clientId);
+  const key = await keyFor(body, projectId, clientId);
   const state = `${key}.${randomBytes2(16).toString("hex")}`;
   await writeStore(key, {
     projectId,
@@ -564,20 +654,20 @@ async function handleStatus(body) {
   const projectId = str(body.projectId);
   const clientId = str(body.clientId);
   if (!projectId || !clientId) return jsonResponse({ connected: false });
-  const record = await readStore(storeKey(projectId, clientId));
+  const record = await readStore(await keyFor(body, projectId, clientId));
   return jsonResponse({ connected: Boolean(record?.refreshToken), deviceCount: record?.deviceCount });
 }
 async function handleDisconnect(body) {
   const projectId = str(body.projectId);
   const clientId = str(body.clientId);
-  if (projectId && clientId) await deleteStore(storeKey(projectId, clientId));
+  if (projectId && clientId) await deleteStore(await keyFor(body, projectId, clientId));
   return jsonResponse({ ok: true });
 }
 async function handleDevices(body, signal) {
   const projectId = str(body.projectId);
   const clientId = str(body.clientId);
   if (!projectId || !clientId) return jsonResponse({ connected: false });
-  const key = storeKey(projectId, clientId);
+  const key = await keyFor(body, projectId, clientId);
   const record = await readStore(key);
   if (!record?.refreshToken) return jsonResponse({ connected: false });
   const token = await ensureAccessToken(key, record, signal);
@@ -619,7 +709,7 @@ async function handleCommand(body, signal) {
   if (!validate) return jsonResponse({ error: "invalid_command" }, 400);
   const params = validate(isObj(body.params) ? body.params : {});
   if (!params) return jsonResponse({ error: "invalid_params" }, 400);
-  const key = storeKey(projectId, clientId);
+  const key = await keyFor(body, projectId, clientId);
   const record = await readStore(key);
   if (!record?.refreshToken) return jsonResponse({ error: "not_connected" }, 400);
   const prefix = `enterprises/${record.projectId}/devices/`;
@@ -644,6 +734,7 @@ async function handlePost(req) {
   } catch {
     return jsonResponse({ error: "invalid_json" }, 400);
   }
+  body.owner = requestOwner(req);
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
   const action = str(body.action) || "devices";

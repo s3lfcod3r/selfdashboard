@@ -2,7 +2,7 @@
   "id": "plex",
   "name": "Plex",
   "description": "Aktive Plex-Wiedergaben: Nutzer, Titel, Fortschritt, Pause — serverseitig per X-Plex-Token. (Beta)",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "author": "SelfDashboard",
   "category": "media",
   "icon": "🎬",

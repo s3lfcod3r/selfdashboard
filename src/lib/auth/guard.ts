@@ -81,9 +81,12 @@ export function isAdminOnlyApiPath(pathname: string, method: string): boolean {
   return false
 }
 
+/** Session-Id der Kiosk-Ansicht (keine echte Login-Sitzung). */
+export const KIOSK_SESSION_ID = 'kiosk-viewer'
+
 export function kioskSessionFromAccess(access: KioskAccess): SessionInfo {
   return {
-    id: 'kiosk-viewer',
+    id: KIOSK_SESSION_ID,
     userId: access.ownerUserId,
     username: 'kiosk',
     role: 'user',

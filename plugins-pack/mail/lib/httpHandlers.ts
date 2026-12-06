@@ -20,6 +20,11 @@ import {
 } from './store'
 import { accountToImapConfig, clampPollIntervalSeconds, clampUnreadMaxAgeDays } from './types'
 
+/** SelfMailer-Adresse vergleichbar machen (Schema, Groß/klein, Slash am Ende egal). */
+function normalizeBaseForCompare(base: string): string {
+  return base.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '')
+}
+
 function shouldSyncAfterSettingsPut(body: Record<string, unknown>): boolean {
   if (body.account && typeof body.account === 'object') return true
   if (typeof body.deleteAccountId === 'string') return true
@@ -102,8 +107,13 @@ export async function handleMailSettingsPut(req: Request): Promise<Response> {
       if (typeof body.imapEnabled === 'boolean') s.imapEnabled = body.imapEnabled
       if (typeof body.inboxOnly === 'boolean') s.inboxOnly = body.inboxOnly
       if (typeof body.selfmailerBase === 'string') {
+        const prevBase = (s.selfmailerBase ?? '').trim()
         s.selfmailerBase = body.selfmailerBase.trim()
         if (!s.selfmailerBase) s.selfmailerToken = ''  // Quelle geleert -> Token weg
+        // Andere Adresse ohne neuen Token: alten Token nicht an das neue Ziel schicken.
+        const baseChanged = prevBase !== '' && normalizeBaseForCompare(prevBase) !== normalizeBaseForCompare(s.selfmailerBase)
+        const newToken = typeof body.selfmailerToken === 'string' && body.selfmailerToken.length > 0
+        if (baseChanged && !newToken) s.selfmailerToken = ''
       }
       if (typeof body.selfmailerToken === 'string' && body.selfmailerToken.length > 0) {
         s.selfmailerToken = body.selfmailerToken.trim()  // leer = unverändert

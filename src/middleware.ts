@@ -67,8 +67,26 @@ function allowKioskPluginApi(request: NextRequest): NextResponse | null {
   return nextWithKioskHeaders(request, kioskAccess)
 }
 
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/**
+ * CSRF-Schutz zusätzlich zu SameSite=Lax: Schreibende API-Aufrufe, die der Browser
+ * selbst als "cross-site" oder "same-site" (andere Subdomain derselben Domain)
+ * kennzeichnet, werden abgelehnt. Browser ohne Sec-Fetch-Site (sehr alte WebViews)
+ * und Nicht-Browser-Clients bleiben unverändert – dort greift weiter SameSite.
+ */
+function isCrossSiteWrite(request: NextRequest): boolean {
+  if (SAFE_METHODS.has(request.method.toUpperCase())) return false
+  const site = request.headers.get('sec-fetch-site')
+  return site === 'cross-site' || site === 'same-site'
+}
+
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
+
+  if (pathname.startsWith('/api/') && isCrossSiteWrite(request)) {
+    return NextResponse.json({ error: 'cross_site_request_blocked' }, { status: 403 })
+  }
 
   if (isPublicPath(pathname)) {
     return nextWithoutClientIdentity(request)

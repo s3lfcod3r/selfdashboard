@@ -1,3 +1,4 @@
+import { requireFullAdmin } from '@/lib/auth/guard'
 import type { PluginServerContext } from '@/lib/pluginServerRegistry'
 import {
   handleMailMarkAllRead,
@@ -15,6 +16,22 @@ export async function mailServerHandler(ctx: PluginServerContext): Promise<Respo
 
   if (segment === 'status' || ctx.path.length === 0) {
     if (method === 'GET') return handleMailStatus(ctx.request)
+  }
+
+  // Mail ist EIN gemeinsames Postfach für die ganze Instanz: Einstellungen ändern,
+  // Verbindungstest und Aktionen am Postfach nur für Admins (mit MFA). Sonst könnte
+  // ein Nutzer mit Mail-Recht die Server-Adresse umbiegen und das gespeicherte
+  // Passwort/Token an sich schicken lassen.
+  const isAdminAction =
+    (segment === 'settings' && method === 'PUT') ||
+    (segment === 'test' && method === 'POST') ||
+    (segment === 'mark-all-read' && method === 'POST') ||
+    (segment === 'reset-cache' && method === 'POST')
+  if (isAdminAction) {
+    const auth = requireFullAdmin(ctx.request)
+    // instanceof Response (nicht NextResponse): im Volume-Bundle ist NextResponse
+    // eine andere Klasse als die, die der Host-Guard zurückgibt.
+    if (auth instanceof Response) return auth
   }
 
   if (segment === 'settings') {

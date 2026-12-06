@@ -21,6 +21,13 @@ function isPrivateHost(h: string): boolean {
   return false
 }
 
+/** Erlaubte Antworttypen des Kamera-Proxys: Einzelbilder und MJPEG-Streams. */
+function isCameraContentType(ct: string): boolean {
+  const t = ct.toLowerCase().split(';', 1)[0].trim()
+  if (t === 'image/svg+xml') return false
+  return t.startsWith('image/') || t === 'multipart/x-mixed-replace'
+}
+
 /** Bambu P1/A1 Kamera-Auth (80 Byte): Header + 'bblp' + Zugangscode, je 32-Byte-Feld. */
 function authPacket(accessCode: string): Buffer {
   const b = Buffer.alloc(80)
@@ -140,7 +147,9 @@ async function handleGet(req: Request): Promise<Response> {
       assertUpstreamHostUp(raw)
       const ac = new AbortController()
       const t = setTimeout(() => ac.abort(), 15_000)
-      const r = await fetch(raw, { cache: 'no-store', signal: ac.signal }).catch((e: unknown) => {
+      // Keine Weiterleitungen folgen: sonst könnte ein LAN-Gerät auf 127.0.0.1,
+      // Metadaten-Adressen oder ins Internet umlenken.
+      const r = await fetch(raw, { cache: 'no-store', signal: ac.signal, redirect: 'manual' }).catch((e: unknown) => {
         noteUpstreamError(raw, e)
         throw e
       })
@@ -150,10 +159,20 @@ async function handleGet(req: Request): Promise<Response> {
         void logPluginApiFailure('bambu-cam', 'proxy', `http_${r.status}`)
         return Response.json({ error: 'proxy_failed' }, { status: 502 })
       }
+      // Nur Kamerabilder/MJPEG durchreichen – nie HTML/JS (würde sonst auf der
+      // Dashboard-Adresse laufen = Cross-Site-Scripting).
+      const contentType = (r.headers.get('content-type') || 'image/jpeg').trim()
+      if (!isCameraContentType(contentType)) {
+        void r.body.cancel().catch(() => {})
+        void logPluginApiFailure('bambu-cam', 'proxy', 'unsupported_content_type')
+        return Response.json({ error: 'unsupported_content_type' }, { status: 502 })
+      }
       return new Response(r.body, {
         headers: {
-          'Content-Type': r.headers.get('content-type') || 'image/jpeg',
+          'Content-Type': contentType,
           'Cache-Control': 'no-store, max-age=0',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; sandbox",
         },
       })
     } catch (e) {

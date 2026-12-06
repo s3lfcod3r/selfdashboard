@@ -2,7 +2,7 @@
   "id": "selfbike-kv",
   "name": "SelfBike KV-Verbrauch",
   "description": "Zeigt den täglichen Cloudflare-KV-Verbrauch des SelfBike-Workers: wie voll das Free-Tier-Tageslimit ist und woran es hängt (Seitenaufrufe vs. Auslesungen). Braucht den Admin-Schlüssel. API: /api/plugins/selfbike-kv.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "SelfDashboard",
   "category": "system",
   "icon": "📊",

@@ -220,6 +220,11 @@ function isPrivateHost(h) {
   if (o[0] === 192 && o[1] === 168) return true;
   return false;
 }
+function isCameraContentType(ct) {
+  const t = ct.toLowerCase().split(";", 1)[0].trim();
+  if (t === "image/svg+xml") return false;
+  return t.startsWith("image/") || t === "multipart/x-mixed-replace";
+}
 function authPacket(accessCode) {
   const b = Buffer.alloc(80);
   b.writeUInt32LE(64, 0);
@@ -331,7 +336,7 @@ async function handleGet(req) {
       assertUpstreamHostUp(raw);
       const ac = new AbortController();
       const t = setTimeout(() => ac.abort(), 15e3);
-      const r = await fetch(raw, { cache: "no-store", signal: ac.signal }).catch((e) => {
+      const r = await fetch(raw, { cache: "no-store", signal: ac.signal, redirect: "manual" }).catch((e) => {
         noteUpstreamError(raw, e);
         throw e;
       });
@@ -341,10 +346,19 @@ async function handleGet(req) {
         void logPluginApiFailure("bambu-cam", "proxy", `http_${r.status}`);
         return Response.json({ error: "proxy_failed" }, { status: 502 });
       }
+      const contentType = (r.headers.get("content-type") || "image/jpeg").trim();
+      if (!isCameraContentType(contentType)) {
+        void r.body.cancel().catch(() => {
+        });
+        void logPluginApiFailure("bambu-cam", "proxy", "unsupported_content_type");
+        return Response.json({ error: "unsupported_content_type" }, { status: 502 });
+      }
       return new Response(r.body, {
         headers: {
-          "Content-Type": r.headers.get("content-type") || "image/jpeg",
-          "Cache-Control": "no-store, max-age=0"
+          "Content-Type": contentType,
+          "Cache-Control": "no-store, max-age=0",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'; sandbox"
         }
       });
     } catch (e) {

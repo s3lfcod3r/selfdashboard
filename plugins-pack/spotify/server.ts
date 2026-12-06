@@ -1,4 +1,5 @@
 import { logPluginApiFailure } from '../_shared/log'
+import { requestOwner, resolveOwnedKey, type RequestOwner } from '../_shared/plugin-owner'
 import { openSealedSecret, sealSecret } from '../_shared/secret-crypto'
 import { fetchWithSsrfGuard, UnsafeOutboundUrlError } from '../_shared/ssrf'
 import { dataDir } from '../_shared/data-dir'
@@ -55,6 +56,12 @@ function storeKey(clientId: string): string {
 
 function storePath(key: string): string {
   return join(storeDir(), `${key}.json`)
+}
+
+/** Nutzergebundener Ablage-Schlüssel (alte Ablage nur per Client-ID übernimmt ein Admin einmalig). */
+function keyFor(body: ReqBody, clientId: string): Promise<string> {
+  const owner = body.owner ?? { userId: '', mayAdoptLegacy: false }
+  return resolveOwnedKey(owner, clientId.trim(), storeKey(clientId), storePath)
 }
 
 async function readStore(key: string): Promise<StoreFile | null> {
@@ -284,6 +291,8 @@ function normalizePlayer(json: unknown, product: string | undefined): NowPlaying
 // ---------------------------------------------------------------------------
 
 type ReqBody = {
+  /** vom Server gesetzt (Header der Middleware), nie vom Client */
+  owner?: RequestOwner
   action?: string
   clientId?: string
   clientSecret?: string
@@ -322,7 +331,7 @@ async function handleBegin(body: ReqBody): Promise<Response> {
   if (!clientId || !secret) return jsonResponse({ error: 'missing_credentials' }, 400)
   if (!/^https?:\/\//i.test(redirectUri)) return jsonResponse({ error: 'invalid_redirect' }, 400)
 
-  const key = storeKey(clientId)
+  const key = await keyFor(body, clientId)
   const state = `${key}.${randomBytes(16).toString('hex')}`
   await writeStore(key, {
     clientId,
@@ -346,7 +355,7 @@ async function handleBegin(body: ReqBody): Promise<Response> {
 async function handleStatus(body: ReqBody): Promise<Response> {
   const clientId = String(body.clientId ?? '').trim()
   if (!clientId) return jsonResponse({ connected: false })
-  const record = await readStore(storeKey(clientId))
+  const record = await readStore(await keyFor(body, clientId))
   return jsonResponse({
     connected: Boolean(record?.refreshToken),
     displayName: record?.displayName,
@@ -357,14 +366,14 @@ async function handleStatus(body: ReqBody): Promise<Response> {
 
 async function handleDisconnect(body: ReqBody): Promise<Response> {
   const clientId = String(body.clientId ?? '').trim()
-  if (clientId) await deleteStore(storeKey(clientId))
+  if (clientId) await deleteStore(await keyFor(body, clientId))
   return jsonResponse({ ok: true })
 }
 
 async function handleState(body: ReqBody, signal: AbortSignal): Promise<Response> {
   const clientId = String(body.clientId ?? '').trim()
   if (!clientId) return jsonResponse({ connected: false })
-  const key = storeKey(clientId)
+  const key = await keyFor(body, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ connected: false })
 
@@ -414,7 +423,7 @@ async function handleControl(body: ReqBody, signal: AbortSignal): Promise<Respon
   if (!clientId) return jsonResponse({ error: 'missing_credentials' }, 400)
   if (!route) return jsonResponse({ error: 'invalid_command' }, 400)
 
-  const key = storeKey(clientId)
+  const key = await keyFor(body, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ error: 'not_connected' }, 400)
 
@@ -441,7 +450,7 @@ async function handleSeek(body: ReqBody, signal: AbortSignal): Promise<Response>
   }
   if (deviceId && !isDeviceId(deviceId)) return jsonResponse({ error: 'invalid_device' }, 400)
 
-  const key = storeKey(clientId)
+  const key = await keyFor(body, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ error: 'not_connected' }, 401)
 
@@ -470,7 +479,7 @@ async function handleVolume(body: ReqBody, signal: AbortSignal): Promise<Respons
   }
   if (deviceId && !isDeviceId(deviceId)) return jsonResponse({ error: 'invalid_device' }, 400)
 
-  const key = storeKey(clientId)
+  const key = await keyFor(body, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ error: 'not_connected' }, 401)
 
@@ -558,7 +567,7 @@ async function handleSearch(body: ReqBody, signal: AbortSignal): Promise<Respons
   if (!clientId) return jsonResponse({ error: 'missing_credentials' }, 400)
   if (!query) return jsonResponse({ results: [] })
 
-  const key = storeKey(clientId)
+  const key = await keyFor(body, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ error: 'not_connected' }, 401)
 
@@ -584,7 +593,7 @@ const MY_PLAYLISTS_LIMIT = 30
 async function handleMyPlaylists(body: ReqBody, signal: AbortSignal): Promise<Response> {
   const clientId = String(body.clientId ?? '').trim()
   if (!clientId) return jsonResponse({ error: 'missing_credentials' }, 400)
-  const key = storeKey(clientId)
+  const key = await keyFor(body, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ error: 'not_connected' }, 401)
 
@@ -626,7 +635,7 @@ async function handlePlayUri(body: ReqBody, signal: AbortSignal): Promise<Respon
   if (!isSpotifyUri(uri, kind)) return jsonResponse({ error: 'invalid_uri' }, 400)
   if (deviceId && !isDeviceId(deviceId)) return jsonResponse({ error: 'invalid_device' }, 400)
 
-  const key = storeKey(clientId)
+  const key = await keyFor(body, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ error: 'not_connected' }, 401)
 
@@ -679,7 +688,7 @@ function normalizeDevices(json: unknown): DeviceInfo[] {
 async function handleDevices(body: ReqBody, signal: AbortSignal): Promise<Response> {
   const clientId = String(body.clientId ?? '').trim()
   if (!clientId) return jsonResponse({ error: 'missing_credentials' }, 400)
-  const key = storeKey(clientId)
+  const key = await keyFor(body, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ error: 'not_connected' }, 401)
 
@@ -700,7 +709,7 @@ async function handleTransfer(body: ReqBody, signal: AbortSignal): Promise<Respo
   if (!clientId) return jsonResponse({ error: 'missing_credentials' }, 400)
   if (!isDeviceId(deviceId)) return jsonResponse({ error: 'invalid_device' }, 400)
 
-  const key = storeKey(clientId)
+  const key = await keyFor(body, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ error: 'not_connected' }, 401)
 
@@ -732,6 +741,7 @@ async function handlePost(req: Request): Promise<Response> {
   } catch {
     return jsonResponse({ error: 'invalid_json' }, 400)
   }
+  body.owner = requestOwner(req)
 
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS)

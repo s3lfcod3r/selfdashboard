@@ -1,4 +1,5 @@
 import { logPluginApiFailure } from '../_shared/log'
+import { requireFullAdmin } from '@/lib/auth/guard'
 import { readStore, saveConfig, type AlexaConfig } from './lib/store'
 import {
   beginLogin,
@@ -144,6 +145,13 @@ async function handlePost(req: Request): Promise<Response> {
   }
 
   const action = String(body.action ?? 'status')
+  // Es gibt nur EINE Amazon-Anmeldung für die ganze Instanz: Anmelden/Abmelden
+  // (inkl. Login-Proxy) nur für Admins mit MFA, damit kein anderer Nutzer sie
+  // überschreibt oder entfernt.
+  if (action === 'begin' || action === 'disconnect') {
+    const auth = requireFullAdmin(req)
+    if (auth instanceof Response) return auth
+  }
   try {
     switch (action) {
       case 'begin':

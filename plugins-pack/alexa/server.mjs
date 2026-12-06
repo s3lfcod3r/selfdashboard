@@ -4,6 +4,21 @@ async function logPluginApiFailure(pluginId, operation, message, detail) {
   console.error(`[SelfDashboard][${pluginId}] ${operation}: ${message}${extra}`);
 }
 
+// plugins-pack/_shared/host-guard.ts
+function hostGuards() {
+  return globalThis.__selfDashboardServerHost;
+}
+function call(name, req) {
+  const fn = hostGuards()?.[name];
+  if (typeof fn !== "function") {
+    return Response.json({ error: "forbidden", detail: "host_guard_missing" }, { status: 403 });
+  }
+  return fn(req);
+}
+function requireFullAdmin(req) {
+  return call("requireFullAdmin", req);
+}
+
 // plugins-pack/_shared/secret-crypto.ts
 import { randomBytes, createCipheriv, createDecipheriv, scryptSync } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
@@ -178,7 +193,7 @@ import AlexaRemote from "alexa-remote2";
 var live = null;
 var liveInit = null;
 var pending = null;
-function call(fn) {
+function call2(fn) {
   return new Promise((resolve, reject) => {
     fn((err, body) => err ? reject(err) : resolve(body));
   });
@@ -248,7 +263,7 @@ async function beginLogin(cfg) {
 }
 async function fetchCustomerName(alexa) {
   try {
-    const me = await call((cb) => alexa.getUsersMe(cb));
+    const me = await call2((cb) => alexa.getUsersMe(cb));
     if (me?.customerName) await saveSession(alexa.cookieData, me.customerName);
   } catch {
   }
@@ -330,7 +345,7 @@ function isObj(v) {
 }
 async function listDevices() {
   return withLive("devices", async (alexa) => {
-    const body = await call((cb) => alexa.getDevices(cb));
+    const body = await call2((cb) => alexa.getDevices(cb));
     const raw = Array.isArray(body?.devices) ? body.devices : [];
     return raw.filter(isObj).map((d) => {
       const caps = Array.isArray(d.capabilities) ? d.capabilities : [];
@@ -347,7 +362,7 @@ async function listDevices() {
 }
 async function getPlayer(serial) {
   return withLive("player", async (alexa) => {
-    const body = await call((cb) => alexa.getPlayerInfo(serial, cb));
+    const body = await call2((cb) => alexa.getPlayerInfo(serial, cb));
     const p = isObj(body?.playerInfo) ? body.playerInfo : {};
     const info = isObj(p.infoText) ? p.infoText : {};
     const art = isObj(p.mainArt) ? p.mainArt : {};
@@ -368,14 +383,14 @@ async function getPlayer(serial) {
 }
 var PLAYER_COMMANDS = /* @__PURE__ */ new Set(["play", "pause", "next", "previous", "forward", "rewind"]);
 async function ownedDeviceSerials(alexa) {
-  const body = await call((cb) => alexa.getDevices(cb));
+  const body = await call2((cb) => alexa.getDevices(cb));
   const raw = Array.isArray(body?.devices) ? body.devices : [];
   return new Set(
     raw.filter(isObj).map((d) => typeof d.serialNumber === "string" ? d.serialNumber : "").filter(Boolean)
   );
 }
 async function ownedSmarthomeIds(alexa) {
-  const body = await call((cb) => alexa.getSmarthomeEntities(cb));
+  const body = await call2((cb) => alexa.getSmarthomeEntities(cb));
   const raw = Array.isArray(body) ? body : isObj(body) && Array.isArray(body.entities) ? body.entities : [];
   return new Set(
     raw.filter(isObj).map((e) => typeof e.id === "string" ? e.id : typeof e.applianceId === "string" ? e.applianceId : "").filter(Boolean)
@@ -386,16 +401,16 @@ async function control(serial, command, value) {
     if (!(await ownedDeviceSerials(alexa)).has(serial)) throw new Error("no_device");
     if (command === "volume") {
       const vol = Math.max(0, Math.min(100, Math.round(value ?? 0)));
-      await call((cb) => alexa.sendCommand(serial, "volume", vol, cb));
+      await call2((cb) => alexa.sendCommand(serial, "volume", vol, cb));
       return;
     }
     if (!PLAYER_COMMANDS.has(command)) throw new Error("invalid_command");
-    await call((cb) => alexa.sendCommand(serial, command, "", cb));
+    await call2((cb) => alexa.sendCommand(serial, command, "", cb));
   });
 }
 async function listSmarthome() {
   return withLive("smarthome", async (alexa) => {
-    const body = await call((cb) => alexa.getSmarthomeEntities(cb));
+    const body = await call2((cb) => alexa.getSmarthomeEntities(cb));
     const raw = Array.isArray(body) ? body : isObj(body) && Array.isArray(body.entities) ? body.entities : [];
     return raw.filter(isObj).map((e) => ({
       id: typeof e.id === "string" ? e.id : typeof e.applianceId === "string" ? e.applianceId : "",
@@ -406,7 +421,7 @@ async function listSmarthome() {
 async function toggleSmarthome(id, on) {
   return withLive("smarthome-toggle", async (alexa) => {
     if (!(await ownedSmarthomeIds(alexa)).has(id)) throw new Error("no_device");
-    await call((cb) => alexa.executeSmarthomeDeviceAction([id], [on ? "turnOn" : "turnOff"], "APPLIANCE", cb));
+    await call2((cb) => alexa.executeSmarthomeDeviceAction([id], [on ? "turnOn" : "turnOff"], "APPLIANCE", cb));
   });
 }
 function routineName(r) {
@@ -421,7 +436,7 @@ function routineName(r) {
 }
 async function listRoutines() {
   return withLive("routines", async (alexa) => {
-    const body = await call((cb) => alexa.getAutomationRoutines(200, cb));
+    const body = await call2((cb) => alexa.getAutomationRoutines(200, cb));
     const raw = Array.isArray(body) ? body : [];
     return raw.filter(isObj).map((r) => ({
       id: typeof r.automationId === "string" ? r.automationId : "",
@@ -431,18 +446,18 @@ async function listRoutines() {
 }
 async function runRoutine(automationId, serial) {
   return withLive("routine-run", async (alexa) => {
-    const body = await call((cb) => alexa.getAutomationRoutines(200, cb));
+    const body = await call2((cb) => alexa.getAutomationRoutines(200, cb));
     const raw = Array.isArray(body) ? body : [];
     const routine = raw.filter(isObj).find((r) => r.automationId === automationId);
     if (!routine) throw new Error("routine_not_found");
     let target = serial;
     if (!target) {
-      const devices = await call((cb) => alexa.getDevices(cb));
+      const devices = await call2((cb) => alexa.getDevices(cb));
       const first = (Array.isArray(devices?.devices) ? devices.devices : []).filter(isObj).find((d) => d.online === true);
       target = first && typeof first.serialNumber === "string" ? first.serialNumber : void 0;
     }
     if (!target) throw new Error("no_device");
-    await call((cb) => alexa.executeAutomationRoutine(target, routine, cb));
+    await call2((cb) => alexa.executeAutomationRoutine(target, routine, cb));
   });
 }
 
@@ -542,6 +557,10 @@ async function handlePost(req) {
     return jsonResponse({ error: "invalid_json" }, 400);
   }
   const action = String(body.action ?? "status");
+  if (action === "begin" || action === "disconnect") {
+    const auth = requireFullAdmin(req);
+    if (auth instanceof Response) return auth;
+  }
   try {
     switch (action) {
       case "begin":

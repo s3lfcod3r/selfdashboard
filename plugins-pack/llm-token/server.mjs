@@ -117,27 +117,11 @@ var BLOCKED_HOSTNAMES = /* @__PURE__ */ new Set([
   "metadata.google",
   "instance-data"
 ]);
-function isAlwaysBlockedIp(ip) {
-  if (net2.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number);
-    if (a === 127) return true;
-    if (a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    return false;
-  }
-  if (net2.isIPv6(ip)) {
-    const normalized = ip.toLowerCase();
-    if (normalized === "::1") return true;
-    if (normalized.startsWith("fe80:")) return true;
-    if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true;
-    const embedded = embeddedIpv4(normalized);
-    if (embedded) return isAlwaysBlockedIp(embedded);
-  }
-  return false;
+function ipv4Octets(ip) {
+  if (!net2.isIPv4(ip)) return null;
+  return ip.split(".").map(Number);
 }
-function embeddedIpv4(normalizedV6) {
-  if (!normalizedV6.startsWith("::ffff:")) return null;
-  const rest = normalizedV6.slice("::ffff:".length);
+function hexPairToIpv4(rest) {
   if (net2.isIPv4(rest)) return rest;
   const hex = rest.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
   if (!hex) return null;
@@ -145,12 +129,48 @@ function embeddedIpv4(normalizedV6) {
   const lo = parseInt(hex[2], 16);
   return `${hi >> 8 & 255}.${hi & 255}.${lo >> 8 & 255}.${lo & 255}`;
 }
+function embeddedIpv4(normalizedV6) {
+  for (const prefix of ["::ffff:", "64:ff9b::", "::"]) {
+    if (normalizedV6.startsWith(prefix)) {
+      const v4 = hexPairToIpv4(normalizedV6.slice(prefix.length));
+      if (v4) return v4;
+    }
+  }
+  return null;
+}
+function isAlwaysBlockedIp(ip) {
+  const o = ipv4Octets(ip);
+  if (o) {
+    const [a, b] = o;
+    if (a === 0 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (net2.isIPv6(ip)) {
+    const v6 = ip.toLowerCase();
+    if (v6 === "::" || v6 === "::1") return true;
+    if (/^fe[89ab]/.test(v6)) return true;
+    if (v6.startsWith("ff")) return true;
+    if (v6.startsWith("fc") || v6.startsWith("fd")) return true;
+    const embedded = embeddedIpv4(v6);
+    if (embedded) return isAlwaysBlockedIp(embedded);
+  }
+  return false;
+}
 function isPrivateLanIp(ip) {
-  if (!net2.isIPv4(ip)) return false;
-  const [a, b] = ip.split(".").map(Number);
+  let o = ipv4Octets(ip);
+  if (!o && net2.isIPv6(ip)) {
+    const embedded = embeddedIpv4(ip.toLowerCase());
+    o = embedded ? ipv4Octets(embedded) : null;
+  }
+  if (!o) return false;
+  const [a, b] = o;
   if (a === 10) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
   return false;
 }
 function isTruthyEnv(v) {
@@ -158,8 +178,12 @@ function isTruthyEnv(v) {
   return s === "1" || s === "true" || s === "yes";
 }
 function blockPrivateLanUrls() {
-  if (isTruthyEnv(process.env.SELFDASHBOARD_ALLOW_PRIVATE_URLS)) return false;
-  return true;
+  return !isTruthyEnv(process.env.SELFDASHBOARD_ALLOW_PRIVATE_URLS);
+}
+function ipBlockReason(ip) {
+  if (isAlwaysBlockedIp(ip)) return "blocked_ip";
+  if (blockPrivateLanUrls() && isPrivateLanIp(ip)) return "private_ip_blocked";
+  return null;
 }
 var UnsafeOutboundUrlError = class extends Error {
   constructor(message) {
@@ -167,6 +191,9 @@ var UnsafeOutboundUrlError = class extends Error {
     this.name = "UnsafeOutboundUrlError";
   }
 };
+function hostOf(u) {
+  return u.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+}
 function assertSafeOutboundUrl(urlStr) {
   let u;
   try {
@@ -177,26 +204,22 @@ function assertSafeOutboundUrl(urlStr) {
   if (u.protocol !== "http:" && u.protocol !== "https:") {
     throw new UnsafeOutboundUrlError("unsupported_protocol");
   }
-  const host = u.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  const host = hostOf(u).replace(/\.$/, "");
   if (!host) throw new UnsafeOutboundUrlError("missing_host");
   if (BLOCKED_HOSTNAMES.has(host)) throw new UnsafeOutboundUrlError("blocked_host");
   if (host.endsWith(".local") || host.endsWith(".internal")) {
     throw new UnsafeOutboundUrlError("blocked_host");
   }
-  const ipVersion = net2.isIP(host);
-  if (ipVersion) {
-    if (isAlwaysBlockedIp(host)) throw new UnsafeOutboundUrlError("blocked_ip");
-    if (blockPrivateLanUrls() && isPrivateLanIp(host)) {
-      throw new UnsafeOutboundUrlError("private_ip_blocked");
-    }
+  if (net2.isIP(host)) {
+    const reason = ipBlockReason(host);
+    if (reason) throw new UnsafeOutboundUrlError(reason);
     return;
   }
   if (host.endsWith(".localhost")) throw new UnsafeOutboundUrlError("blocked_host");
 }
 async function assertSafeOutboundUrlResolved(urlStr) {
   assertSafeOutboundUrl(urlStr);
-  const u = new URL(urlStr);
-  const host = u.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  const host = hostOf(new URL(urlStr));
   if (net2.isIP(host)) return;
   let addrs;
   try {
@@ -206,20 +229,32 @@ async function assertSafeOutboundUrlResolved(urlStr) {
   }
   if (addrs.length === 0) throw new UnsafeOutboundUrlError("dns_lookup_failed");
   for (const { address } of addrs) {
-    if (isAlwaysBlockedIp(address)) throw new UnsafeOutboundUrlError("blocked_ip_resolved");
-    if (blockPrivateLanUrls() && isPrivateLanIp(address)) {
-      throw new UnsafeOutboundUrlError("private_ip_blocked");
-    }
+    const reason = ipBlockReason(address);
+    if (reason) throw new UnsafeOutboundUrlError(reason === "blocked_ip" ? "blocked_ip_resolved" : reason);
   }
+}
+var CREDENTIAL_HEADER_RE = /auth|token|key|secret|pass|cookie|session|csrf|sid/i;
+function withoutCredentialHeaders(headers) {
+  const h = new Headers(headers);
+  const names = [];
+  h.forEach((_v, name) => names.push(name));
+  for (const name of names) if (CREDENTIAL_HEADER_RE.test(name)) h.delete(name);
+  return h;
 }
 async function fetchWithSsrfGuard(urlStr, init, maxRedirects = 5) {
   assertUpstreamHostUp(urlStr);
   await assertSafeOutboundUrlResolved(urlStr);
   let current = urlStr;
+  let reqInit = { ...init };
+  const dispatcher = ssrfDispatcher();
   for (let hop = 0; hop <= maxRedirects; hop++) {
     let resp;
     try {
-      resp = await fetch(current, { ...init, redirect: "manual" });
+      resp = await fetch(current, {
+        ...reqInit,
+        redirect: "manual",
+        ...dispatcher ? { dispatcher } : {}
+      });
     } catch (e) {
       noteUpstreamError(current, e);
       throw e;
@@ -228,10 +263,26 @@ async function fetchWithSsrfGuard(urlStr, init, maxRedirects = 5) {
     if (resp.status < 300 || resp.status >= 400) return resp;
     const location = resp.headers.get("location");
     if (!location) return resp;
-    current = new URL(location, current).href;
-    await assertSafeOutboundUrlResolved(current);
+    const next = new URL(location, current);
+    await assertSafeOutboundUrlResolved(next.href);
+    if (next.origin !== new URL(current).origin) {
+      reqInit = { ...reqInit, headers: withoutCredentialHeaders(reqInit.headers) };
+    }
+    const method = (reqInit.method ?? "GET").toUpperCase();
+    if (resp.status === 303 || (resp.status === 301 || resp.status === 302) && method === "POST") {
+      reqInit = { ...reqInit, method: "GET", body: void 0 };
+    }
+    current = next.href;
   }
   throw new UnsafeOutboundUrlError("too_many_redirects");
+}
+function ssrfDispatcher() {
+  const bridge = globalThis.__selfDashboardSsrf;
+  try {
+    return bridge?.dispatcher?.() ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // plugins-pack/llm-token/server.ts

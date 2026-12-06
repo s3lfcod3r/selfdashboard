@@ -1,4 +1,5 @@
 import { logPluginApiFailure } from '../_shared/log'
+import { requestOwner, resolveOwnedKey, type RequestOwner } from '../_shared/plugin-owner'
 import { openSealedSecret, sealSecret } from '../_shared/secret-crypto'
 import { fetchWithSsrfGuard, UnsafeOutboundUrlError } from '../_shared/ssrf'
 import { dataDir } from '../_shared/data-dir'
@@ -64,6 +65,12 @@ function storeKey(projectId: string, clientId: string): string {
 
 function storePath(key: string): string {
   return join(storeDir(), `${key}.json`)
+}
+
+/** Nutzergebundener Ablage-Schlüssel (alte Ablage nur per Projekt-/Client-ID übernimmt ein Admin einmalig). */
+function keyFor(body: ReqBody, projectId: string, clientId: string): Promise<string> {
+  const owner = body.owner ?? { userId: '', mayAdoptLegacy: false }
+  return resolveOwnedKey(owner, `${projectId.trim()}:${clientId.trim()}`, storeKey(projectId, clientId), storePath)
 }
 
 async function readStore(key: string): Promise<StoreFile | null> {
@@ -314,6 +321,8 @@ function normalizeDevices(json: unknown): NormalDevice[] {
 // ---------------------------------------------------------------------------
 
 type ReqBody = {
+  /** vom Server gesetzt (Header der Middleware), nie vom Client */
+  owner?: RequestOwner
   action?: string
   projectId?: string
   clientId?: string
@@ -337,7 +346,7 @@ async function handleBegin(body: ReqBody): Promise<Response> {
   if (!/^[a-z0-9-]{6,}$/i.test(projectId)) return jsonResponse({ error: 'invalid_project' }, 400)
   if (!/^https?:\/\//i.test(redirectUri)) return jsonResponse({ error: 'invalid_redirect' }, 400)
 
-  const key = storeKey(projectId, clientId)
+  const key = await keyFor(body, projectId, clientId)
   const state = `${key}.${randomBytes(16).toString('hex')}`
   await writeStore(key, {
     projectId,
@@ -364,14 +373,14 @@ async function handleStatus(body: ReqBody): Promise<Response> {
   const projectId = str(body.projectId)
   const clientId = str(body.clientId)
   if (!projectId || !clientId) return jsonResponse({ connected: false })
-  const record = await readStore(storeKey(projectId, clientId))
+  const record = await readStore(await keyFor(body, projectId, clientId))
   return jsonResponse({ connected: Boolean(record?.refreshToken), deviceCount: record?.deviceCount })
 }
 
 async function handleDisconnect(body: ReqBody): Promise<Response> {
   const projectId = str(body.projectId)
   const clientId = str(body.clientId)
-  if (projectId && clientId) await deleteStore(storeKey(projectId, clientId))
+  if (projectId && clientId) await deleteStore(await keyFor(body, projectId, clientId))
   return jsonResponse({ ok: true })
 }
 
@@ -379,7 +388,7 @@ async function handleDevices(body: ReqBody, signal: AbortSignal): Promise<Respon
   const projectId = str(body.projectId)
   const clientId = str(body.clientId)
   if (!projectId || !clientId) return jsonResponse({ connected: false })
-  const key = storeKey(projectId, clientId)
+  const key = await keyFor(body, projectId, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ connected: false })
 
@@ -431,7 +440,7 @@ async function handleCommand(body: ReqBody, signal: AbortSignal): Promise<Respon
   const params = validate(isObj(body.params) ? body.params : {})
   if (!params) return jsonResponse({ error: 'invalid_params' }, 400)
 
-  const key = storeKey(projectId, clientId)
+  const key = await keyFor(body, projectId, clientId)
   const record = await readStore(key)
   if (!record?.refreshToken) return jsonResponse({ error: 'not_connected' }, 400)
 
@@ -462,6 +471,7 @@ async function handlePost(req: Request): Promise<Response> {
   } catch {
     return jsonResponse({ error: 'invalid_json' }, 400)
   }
+  body.owner = requestOwner(req)
 
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS)

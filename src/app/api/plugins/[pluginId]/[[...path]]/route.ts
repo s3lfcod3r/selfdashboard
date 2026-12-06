@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { requirePluginAccess } from '@/lib/auth/guard'
+import { KIOSK_SESSION_ID, requirePluginAccess } from '@/lib/auth/guard'
+import { checkKioskPluginTargets } from '@/lib/kiosk/kioskTargetGuard'
 import { isReservedPluginApiSegment } from '@/lib/auth/pluginPolicy'
 import { loadAllPluginServers } from '@/lib/pluginServerLoader'
 import { getPluginServerHandler } from '@/lib/pluginServerRegistry'
@@ -38,6 +39,14 @@ async function dispatch(req: Request, params: RouteParams): Promise<Response> {
   const handler = getPluginServerHandler(pluginId)
   if (!handler) {
     return timing.apply(NextResponse.json({ error: 'plugin_not_found', pluginId }, { status: 404 }))
+  }
+  if (denied.id === KIOSK_SESSION_ID) {
+    // Kiosk: Ziele nur aus den Kiosk-Kacheln (schützt versiegelte Zugangsdaten).
+    const method = req.method.toUpperCase()
+    const bodyText = method === 'GET' || method === 'HEAD' ? '' : await req.text()
+    const blocked = await checkKioskPluginTargets(req, pluginId, bodyText)
+    if (blocked) return timing.apply(blocked)
+    req = new Request(req.url, { method, headers: req.headers, body: bodyText || undefined })
   }
   const manifestRule = manifestReadRule(pluginId)
   if (!hasPluginReadRule(pluginId, manifestRule)) {

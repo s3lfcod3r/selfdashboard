@@ -2,7 +2,7 @@
   "id": "node64-dns",
   "name": "Node64 DNS-Filter",
   "description": "DNS64 aus Node64 (ipv64.net): Anfragen, Sperrquote, Verlauf, meistgesperrte Adressen, aktivste Geräte; Filter auf Knopfdruck 10 Minuten pausieren. Ersatz für das AdGuard-Widget. API: /api/plugins/node64-dns.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "SelfDashboard",
   "category": "network",
   "icon": "🛡️",

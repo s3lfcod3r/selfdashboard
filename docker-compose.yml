@@ -10,6 +10,10 @@ services:
     image: ghcr.io/s3lfcod3r/selfdashboard:latest
     container_name: selfdashboard
     restart: unless-stopped
+    # Härtung: Prozesse im Container können keine zusätzlichen Rechte erlangen
+    # (der Entrypoint gibt root ohnehin per su-exec ab).
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "3000:3000"
     environment:

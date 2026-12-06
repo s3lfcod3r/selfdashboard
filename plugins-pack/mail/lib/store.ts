@@ -230,6 +230,11 @@ export function applyAccountUpdate(current: MailAccount, body: Record<string, un
     next.host = normalized.host
     next.port = normalized.port
   }
+  // Neuer Server ohne neues Passwort: gespeichertes Passwort NICHT an den neuen
+  // Host schicken (sonst ließe es sich per Host-Wechsel abgreifen).
+  const hostChanged = Boolean(current.host) && next.host.toLowerCase() !== current.host.toLowerCase()
+  const newPassword = typeof body.password === 'string' && body.password.length > 0
+  if (hostChanged && !newPassword) next.passwordEncrypted = ''
   if (typeof body.secure === 'boolean') next.secure = body.secure
   if (typeof body.username === 'string') next.username = body.username.trim()
   if (typeof body.password === 'string' && body.password.length > 0) {

@@ -15,6 +15,8 @@ export async function register() {
     const { logServerTiming } = await import('@/lib/serverTiming')
     const { warnInsecureProductionEnv } = await import('@/lib/auth/productionGuard')
     warnInsecureProductionEnv()
+    // Legt den DNS-Rebinding-Schutz (SSRF-Dispatcher) für Plugin-Server bereit.
+    await import('@/lib/security/ssrf')
 
     const { ensureDefaultPluginsOnVolume } = await import('@/lib/pluginVolumeExtract')
     ensureDefaultPluginsOnVolume()
