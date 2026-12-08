@@ -134,7 +134,7 @@ type Forecast = {
   daily?: Record<string, unknown[]>
   air_quality?: Record<string, unknown>
 }
-type DailyDay = { date: string; code: number; max: number; min: number }
+type DailyDay = { date: string; code: number; max: number; min: number; prob?: number }
 type Period = { label: string; temp: number; code: number; isDay: boolean; prob: number }
 type SunTimes = { sunrise: string; sunset: string }
 type RainHour = { hour: number; prob: number; mm: number }
@@ -159,13 +159,24 @@ function buildDaily(fc: Forecast, max: number): DailyDay[] {
   const codes = d.weather_code ?? []
   const tmax = d.temperature_2m_max ?? []
   const tmin = d.temperature_2m_min ?? []
+  const probs = d.precipitation_probability_max ?? []
   const out: DailyDay[] = []
   const n = Math.min(d.time.length, codes.length, tmax.length, tmin.length)
   for (let i = 1; i < n && out.length < max; i++) {
-    const day: DailyDay = { date: String(d.time[i]), code: nm(codes[i], 0), max: nm(tmax[i], NaN), min: nm(tmin[i], NaN) }
+    const day: DailyDay = { date: String(d.time[i]), code: nm(codes[i], 0), max: nm(tmax[i], NaN), min: nm(tmin[i], NaN), prob: nm(probs[i], NaN) }
     if (Number.isFinite(day.max) && Number.isFinite(day.min)) out.push(day)
   }
   return out
+}
+
+/** Heute (Index des aktuellen Tages) — für Hoch/Tief im Kopf und die erste Zeile der Tagesliste. */
+function buildToday(fc: Forecast): DailyDay | null {
+  const d = fc.daily
+  if (!d?.time?.length) return null
+  const key = todayKey(fc.hourly?.time ?? []) ?? String(d.time[0]).slice(0, 10)
+  const i = Math.max(0, d.time.findIndex((t) => String(t).slice(0, 10) === key))
+  const day: DailyDay = { date: String(d.time[i]), code: nm(d.weather_code?.[i], 0), max: nm(d.temperature_2m_max?.[i], NaN), min: nm(d.temperature_2m_min?.[i], NaN), prob: nm(d.precipitation_probability_max?.[i], NaN) }
+  return Number.isFinite(day.max) && Number.isFinite(day.min) ? day : null
 }
 
 function buildPeriods(fc: Forecast): Period[] {
@@ -308,11 +319,12 @@ function aqiColor(aqi: number): string {
   return '#a21caf'
 }
 
-type Assembled = { current: Current; daily: DailyDay[]; periods: Period[]; sun: SunTimes | null; rain: RainHour[]; air: AirQuality | null; hours24: Hour24[] }
+type Assembled = { current: Current; today: DailyDay | null; daily: DailyDay[]; periods: Period[]; sun: SunTimes | null; rain: RainHour[]; air: AirQuality | null; hours24: Hour24[] }
 function assemble(fc: Forecast, includeDaily: boolean, de: boolean): Assembled {
   if (!fc.current) throw new Error(de ? 'Keine aktuellen Werte' : 'No current values')
   return {
     current: fc.current,
+    today: includeDaily ? buildToday(fc) : null,
     daily: includeDaily ? buildDaily(fc, 7) : [],
     periods: buildPeriods(fc),
     sun: buildSun(fc),
@@ -435,6 +447,27 @@ function parseSmLayout(raw: string): Record<string, SmBox> {
 }
 
 const SIDE_BY_SIDE = 420
+/** Ansichten, die sich selbst an jede Kachelgröße anpassen (ohne Breiten-Weiche). */
+const FIT_LAYOUTS = new Set(['liste', 'kurve', 'kombi'])
+
+/** Breite/Höhe eines Knotens — Callback-Ref, misst auch spät eingehängte Knoten. */
+function useBoxSize(): [(el: HTMLDivElement | null) => void, { w: number; h: number }] {
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!el) return
+    const measure = () => {
+      const r = el.getBoundingClientRect()
+      setSize((p) => (Math.abs(p.w - r.width) < 1 && Math.abs(p.h - r.height) < 1 ? p : { w: r.width, h: r.height }))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [el])
+  return [setEl, size]
+}
 
 function Widget({ config, instanceId, editMode }: PluginWidgetProps) {
   const { de } = usePluginLocale()
@@ -472,6 +505,7 @@ function Widget({ config, instanceId, editMode }: PluginWidgetProps) {
   const [place, setPlace] = useState<string | null>(null)
   const [current, setCurrent] = useState<Current | null>(null)
   const [daily, setDaily] = useState<DailyDay[]>([])
+  const [today, setToday] = useState<DailyDay | null>(null)
   const [periods, setPeriods] = useState<Period[]>([])
   const [sun, setSun] = useState<SunTimes | null>(null)
   const [rainHours, setRainHours] = useState<RainHour[]>([])
@@ -494,7 +528,7 @@ function Widget({ config, instanceId, editMode }: PluginWidgetProps) {
         haveRef.current = false
         setPlace(null)
         setCurrent(null)
-        setDaily([])
+        setDaily([]); setToday(null)
         setPeriods([])
         setSun(null)
         setRainHours([])
@@ -511,7 +545,7 @@ function Widget({ config, instanceId, editMode }: PluginWidgetProps) {
         haveRef.current = false
         setPlace(null)
         setCurrent(null)
-        setDaily([])
+        setDaily([]); setToday(null)
         setPeriods([])
         setSun(null)
         setRainHours([])
@@ -537,7 +571,7 @@ function Widget({ config, instanceId, editMode }: PluginWidgetProps) {
             haveRef.current = false
             setPlace(null)
             setCurrent(null)
-            setDaily([])
+            setDaily([]); setToday(null)
             setPeriods([])
             setSun(null)
         setRainHours([])
@@ -556,6 +590,7 @@ function Widget({ config, instanceId, editMode }: PluginWidgetProps) {
         setPlace(placeLabel(hit))
         setCurrent(a.current)
         setDaily(a.daily)
+        setToday(a.today)
         setPeriods(a.periods)
         setSun(a.sun)
         setRainHours(a.rain)
@@ -574,7 +609,7 @@ function Widget({ config, instanceId, editMode }: PluginWidgetProps) {
           placeRef.current = null
           haveRef.current = false
           setCurrent(null)
-          setDaily([])
+          setDaily([]); setToday(null)
           setPeriods([])
           setSun(null)
         setRainHours([])
@@ -596,6 +631,7 @@ function Widget({ config, instanceId, editMode }: PluginWidgetProps) {
   }, [name, country, refreshMin, de, showDaily, showAirQuality, active, unitSystem])
 
   const rootRef = useRef<HTMLDivElement>(null)
+  const [fitRef, fitBox] = useBoxSize()
   const [wide, setWide] = useState(false)
   const smStored = useMemo(() => parseSmLayout(str(cfg.customLayout)), [cfg.customLayout])
   const [smLayout, setSmLayout] = useState<Record<string, SmBox>>(smStored)
@@ -1045,6 +1081,188 @@ function Widget({ config, instanceId, editMode }: PluginWidgetProps) {
       </div>
     ) : null
 
+  /* ---------- Ansichten „Liste“, „Kurve“, „Kombi“ (passen sich jeder Kachelgröße an) ---------- */
+  const FW = fitBox.w
+  const FH = fitBox.h
+  const k = Math.max(0.72, Math.min(1.3, FW / 380))
+  const gid = `wxc-${instanceId || 'x'}`
+  const fitChips: ReactNode[] = [
+    showHumidityWind ? <span key="w">{tr.wind} {windSpeed > 0 ? `${Math.round(windSpeed)} ${windUnit} ${windDir(windDeg, de)}` : '—'}</span> : null,
+    showHumidityWind ? <span key="h">{tr.hum} {humidity != null ? `${Math.round(nm(humidity, 0))} %` : '—'}</span> : null,
+    showUvGusts ? <span key="u">UV {Number.isFinite(uv) ? Math.round(uv) : '—'}</span> : null,
+    showAirQuality && air && air.aqi != null ? (
+      <span key="a" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 7 * k, height: 7 * k, borderRadius: '50%', background: aqiColor(air.aqi) }} />{de ? 'Luft' : 'Air'} {air.aqi} {aqiLabel(air.aqi, de)}</span>
+    ) : null,
+    showSun && sun ? (
+      <span key="s" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Sunrise aria-hidden style={{ width: 12 * k, height: 12 * k, color: '#fbbf24' }} />{fmtTime(sun.sunrise, de)}<Sunset aria-hidden style={{ width: 12 * k, height: 12 * k, color: '#fb923c', marginLeft: 4 }} />{fmtTime(sun.sunset, de)}</span>
+    ) : null,
+  ].filter(Boolean)
+  const fitHead = (big: number, withPlace: boolean, withChips: boolean): ReactNode => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 * k, flexShrink: 0 }}>
+      {withPlace && place && showPlace ? <p style={{ margin: 0, fontSize: 11 * k, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={place}>{place}</p> : null}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 * k, minWidth: 0 }} title={label}>
+        <Icon aria-hidden strokeWidth={1.75} style={{ width: big, height: big, color, filter: shadow, opacity: stale ? 0.55 : 1, flexShrink: 0 }} />
+        <span className="tabular-nums" style={{ fontSize: big, fontWeight: 800, color: 'var(--accent)', lineHeight: 1, flexShrink: 0 }}>{temp != null ? `${Math.round(nm(temp, 0))}°` : '—'}</span>
+        <div style={{ minWidth: 0, lineHeight: 1.25 }}>
+          <div style={{ fontSize: Math.max(12, big * 0.34), fontWeight: 700, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</div>
+          <div style={{ fontSize: Math.max(10, big * 0.24), color: muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {[feels != null && temp != null ? `${tr.feels} ${Math.round(nm(feels, 0))}°` : '', today ? `${Math.round(today.max)}° / ${Math.round(today.min)}°` : ''].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+      </div>
+      {withChips && fitChips.length ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 * k, maxHeight: 26 * k, overflow: 'hidden' }}>
+          {fitChips.map((c, i) => (
+            <span key={i} style={{ display: 'inline-flex', alignItems: 'center', padding: `${3 * k}px ${8 * k}px`, borderRadius: 7, background: 'var(--surface-2)', border: '1px solid var(--border)', fontSize: 11.5 * k, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' }}>{c}</span>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+  const headH = (big: number, withPlace: boolean, withChips: boolean) => big + (withPlace && place && showPlace ? 17 * k + 6 * k : 0) + (withChips && fitChips.length ? 26 * k + 6 * k : 0)
+  const fitRowsData: { key: string; name: string; d: DailyDay }[] = [
+    ...(today ? [{ key: 'today', name: de ? 'Heute' : 'Today', d: today }] : []),
+    ...daily.map((d) => ({ key: d.date, name: wd(d.date), d })),
+  ]
+  const fitRows = (n: number, rowH: number): ReactNode => {
+    const rows = fitRowsData.slice(0, n)
+    if (!rows.length) return null
+    const lo = Math.min(...rows.map((r) => r.d.min))
+    const hi = Math.max(...rows.map((r) => r.d.max))
+    const span = Math.max(1, hi - lo)
+    const fs = Math.max(10, Math.min(16 * k, rowH * 0.44))
+    const tNow = temp != null ? nm(temp, NaN) : NaN
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+        {rows.map((r) => {
+          const DIcon = codeIcon(r.d.code, true)
+          const l = ((r.d.min - lo) / span) * 100
+          const wdt = Math.max(3, ((r.d.max - r.d.min) / span) * 100)
+          const prob = r.d.prob != null && Number.isFinite(r.d.prob) ? Math.round(r.d.prob) : NaN
+          return (
+            <div key={r.key} style={{ display: 'grid', gridTemplateColumns: `${fs * 3.4}px ${fs * 1.6}px ${fs * 2.6}px ${fs * 1.9}px 1fr ${fs * 1.9}px`, alignItems: 'center', columnGap: 7 * k, height: rowH, borderTop: '1px solid color-mix(in srgb, var(--border) 70%, transparent)', fontSize: fs, fontWeight: 600, color: 'var(--text)' }}>
+              <span style={{ textTransform: 'capitalize', whiteSpace: 'nowrap', overflow: 'hidden' }}>{r.name}</span>
+              <DIcon aria-hidden strokeWidth={1.85} style={{ width: fs * 1.35, height: fs * 1.35, color: codeColor(r.d.code, true), filter: codeShadow(r.d.code, true) }} />
+              <span style={{ fontSize: fs * 0.8, color: '#60a5fa', whiteSpace: 'nowrap' }}>{Number.isFinite(prob) && prob >= 20 ? `${prob} %` : ''}</span>
+              <span className="tabular-nums" style={{ textAlign: 'right', color: muted }}>{Math.round(r.d.min)}°</span>
+              <div style={{ position: 'relative', height: Math.max(5, fs * 0.42), borderRadius: 5, background: 'color-mix(in srgb, var(--surface-2) 85%, var(--border))' }}>
+                <i style={{ position: 'absolute', left: `${l}%`, width: `${wdt}%`, top: 0, bottom: 0, borderRadius: 5, background: 'linear-gradient(90deg, #4fd1c5, var(--accent), #fbbf24)' }} />
+                {r.key === 'today' && Number.isFinite(tNow) ? <i style={{ position: 'absolute', left: `calc(${Math.max(0, Math.min(100, ((tNow - lo) / span) * 100))}% - 2px)`, top: -3, bottom: -3, width: 4, borderRadius: 3, background: 'var(--text)' }} /> : null}
+              </div>
+              <span className="tabular-nums" style={{ textAlign: 'right' }}>{Math.round(r.d.max)}°</span>
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+  const fitCurve = (w: number, h: number): ReactNode => {
+    const pts = hours24.filter((x) => Number.isFinite(x.temp))
+    if (pts.length < 2 || w < 40 || h < 40) return null
+    const fs = Math.max(9, Math.min(13, 12 * k))
+    const top = fs + 8
+    const bot = h - fs - 6
+    const rainH = Math.max(8, (bot - top) * 0.3)
+    const tmin = Math.min(...pts.map((p) => p.temp)) - 1
+    const tmax = Math.max(...pts.map((p) => p.temp)) + 1
+    const n = pts.length
+    const X = (i: number) => 10 + (i * (w - 20)) / (n - 1)
+    const Y = (t: number) => top + (1 - (t - tmin) / (tmax - tmin)) * (bot - rainH * 0.35 - top)
+    const line = pts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(p.temp).toFixed(1)}`).join(' ')
+    const step = w / n < 16 ? 4 : w / n < 22 ? 3 : 2
+    const bw = Math.max(2, Math.min(10, (w - 20) / n - 3))
+    return (
+      <svg width={w} height={h} style={{ display: 'block', flexShrink: 0, overflow: 'visible' }}>
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="var(--accent)" stopOpacity="0.32" />
+            <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {pts.map((p, i) => (p.prob > 0 ? <rect key={`r${i}`} x={X(i) - bw / 2} y={bot - (p.prob / 100) * rainH} width={bw} height={(p.prob / 100) * rainH} rx={2} fill="#60a5fa" opacity={0.3 + p.prob / 160} /> : null))}
+        <path d={`${line} L${X(n - 1)} ${bot} L${X(0)} ${bot}Z`} fill={`url(#${gid})`} />
+        <path d={line} fill="none" stroke="var(--accent)" strokeWidth={2.4} strokeLinejoin="round" />
+        {pts.map((p, i) =>
+          i % step === 0 ? (
+            <g key={`l${i}`}>
+              <text x={X(i)} y={Y(p.temp) - 6} textAnchor="middle" fontSize={fs} fontWeight={700} fill="var(--text)">{Math.round(p.temp)}°</text>
+              <text x={i === 0 ? X(i) - 4 : X(i)} y={h - 2} textAnchor={i === 0 ? 'start' : 'middle'} fontSize={fs * 0.92} fill="var(--text-muted)">{i === 0 ? (de ? 'jetzt' : 'now') : p.hour}</text>
+            </g>
+          ) : null,
+        )}
+      </svg>
+    )
+  }
+  const fitBoxes = (h: number): ReactNode => {
+    const n = Math.max(3, Math.min(daily.length, Math.floor(FW / (44 * k))))
+    if (!daily.length) return null
+    const fs = Math.max(9, Math.min(14 * k, h * 0.2))
+    return (
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`, gap: 5 * k, height: h, flexShrink: 0 }}>
+        {daily.slice(0, n).map((d) => {
+          const DIcon = codeIcon(d.code, true)
+          return (
+            <div key={d.date} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)', minWidth: 0, fontSize: fs, fontWeight: 600 }}>
+              <span style={{ color: 'var(--text)', textTransform: 'capitalize' }}>{wd(d.date)}</span>
+              <DIcon aria-hidden strokeWidth={1.85} style={{ width: fs * 1.5, height: fs * 1.5, color: codeColor(d.code, true), filter: codeShadow(d.code, true) }} />
+              <span className="tabular-nums" style={{ whiteSpace: 'nowrap' }}><span style={{ color: 'var(--accent)' }}>{Math.round(d.max)}°</span> <span style={{ color: muted }}>{Math.round(d.min)}°</span></span>
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+  const fitLabel = (t: string) => <p style={{ margin: 0, fontSize: 10.5 * k, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: muted, flexShrink: 0 }}>{t}</p>
+  const fitEl: ReactNode = (() => {
+    if (!FW || !FH) return null
+    const gap = 8 * k
+    const big = Math.max(26, Math.min(FW / 6, FH * 0.2, 60))
+    let withChips = FH > big * 2.6
+    let withPlace = FH > big * 3.4
+    const minRow = 26 * k
+    if (layout === 'liste') {
+      let avail = FH - headH(big, withPlace, withChips) - gap
+      if (avail < minRow * 2 && withPlace) { withPlace = false; avail = FH - headH(big, withPlace, withChips) - gap }
+      if (avail < minRow * 2 && withChips) { withChips = false; avail = FH - headH(big, withPlace, withChips) - gap }
+      const n = Math.max(0, Math.min(fitRowsData.length, Math.floor(avail / minRow)))
+      const rowH = n ? Math.min(48 * k, avail / n) : 0
+      return <div style={{ display: 'flex', flexDirection: 'column', gap, height: '100%', justifyContent: 'center' }}>{fitHead(big, withPlace, withChips)}{n ? fitRows(n, rowH) : null}</div>
+    }
+    const label24 = fitLabel(de ? 'Nächste 24 Stunden · Regen' : 'Next 24 hours · rain')
+    const labelH = 14 * k + gap
+    if (layout === 'kurve') {
+      const boxesH = Math.max(52, Math.min(86, FH * 0.17)) * Math.min(1, k + 0.1)
+      let avail = FH - headH(big, withPlace, withChips) - gap - labelH
+      const showBoxes = avail - boxesH - gap > 70
+      if (showBoxes) avail -= boxesH + gap
+      if (avail < 110 && withPlace) { withPlace = false; avail += 23 * k }
+      if (avail < 110 && withChips) { withChips = false; avail += 32 * k }
+      const ch = Math.min(240, avail)
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap, height: '100%', justifyContent: 'space-between' }}>
+          {fitHead(big, withPlace, withChips)}
+          {ch >= 50 ? <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{label24}{fitCurve(FW, ch)}</div> : null}
+          {showBoxes ? fitBoxes(boxesH) : null}
+        </div>
+      )
+    }
+    // kombi: Kopf + kleine Kurve + Tagesliste
+    let avail = FH - headH(big, withPlace, withChips) - gap
+    if (avail < 200 && withPlace) { withPlace = false; avail += 23 * k }
+    const ch = Math.max(0, Math.min(150 * k, (avail - labelH) * 0.45))
+    const showCurve = ch >= 56
+    const left = avail - (showCurve ? ch + labelH + gap : 0)
+    const n = Math.max(0, Math.min(fitRowsData.length, Math.floor(left / minRow)))
+    const rowH = n ? Math.min(42 * k, left / n) : 0
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap, height: '100%', justifyContent: 'center' }}>
+        {fitHead(big, withPlace, withChips)}
+        {showCurve ? <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{fitLabel(de ? 'Nächste 24 Stunden' : 'Next 24 hours')}{fitCurve(FW, ch)}</div> : null}
+        {n ? fitRows(n, rowH) : null}
+      </div>
+    )
+  })()
+
   const smContent: Record<string, ReactNode> = {
     place: placeEl,
     current: currentCentered(false),
@@ -1204,9 +1422,15 @@ function Widget({ config, instanceId, editMode }: PluginWidgetProps) {
       {error && haveTemp ? (
         <p style={{ margin: 0, flexShrink: 0, fontSize: 'clamp(9px, 2.1cqmin, 11px)', color: '#fb7185', textAlign: 'center', lineHeight: 1.2 }}>{error}</p>
       ) : null}
-      <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', overflowY: wide && haveDaily ? 'hidden' : 'auto', overflowX: 'hidden' }}>
-        {wide && haveDaily ? layoutEl : stackedFallback}
-      </div>
+      {FIT_LAYOUTS.has(layout) ? (
+        <div ref={fitRef} style={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
+          {fitEl}
+        </div>
+      ) : (
+        <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', overflowY: wide && haveDaily ? 'hidden' : 'auto', overflowX: 'hidden' }}>
+          {wide && haveDaily ? layoutEl : stackedFallback}
+        </div>
+      )}
     </div>
   )
 }
@@ -1261,6 +1485,11 @@ function Settings({ config, onChange }: PluginSettingsProps) {
       <div>
         <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 6 }}>Layout</label>
         <select style={inp} value={str(cfg.layout) || 'sidebar'} onChange={(e) => onChange('layout', e.target.value)}>
+          <optgroup label={de ? 'Passt sich jeder Größe an' : 'Fits any size'}>
+            <option value="liste">{de ? 'Liste – Tage mit Temperaturbalken' : 'List – days with temperature bars'}</option>
+            <option value="kurve">{de ? 'Kurve – 24 Stunden + Tageskästen' : 'Curve – 24 hours + day boxes'}</option>
+            <option value="kombi">{de ? 'Kombi – Kurve + Tagesliste' : 'Combo – curve + day list'}</option>
+          </optgroup>
           <option value="sidebar">{de ? 'Sidebar-Liste' : 'Sidebar list'}</option>
           <option value="pills24">{de ? '24-Stunden-Pillen' : '24-hour pills'}</option>
           <option value="bottombar">{de ? 'Untere Leiste' : 'Bottom bar'}</option>
@@ -1324,7 +1553,7 @@ export const meta: PluginMeta = {
   name: 'Weather',
   description:
     'Stadt oder PLZ — aktuelles Wetter mit 3-Stunden-Verlauf (0, 3, 6 … 21, 24) und optional 7-Tage-Vorschau. Open-Meteo, kein API-Key. API: /api/plugins/weather/resolve.',
-  version: '1.12.1',
+  version: '1.13.0',
   author: 'SelfDashboard',
   category: 'utility',
   icon: '🌤️',

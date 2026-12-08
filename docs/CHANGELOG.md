@@ -6,6 +6,14 @@ This file summarizes **notable plugin and API behaviour** that may not fit in th
 
 ## 🇬🇧 English
 
+### Plugins (2026-12) — selectable styles for clock, weather and calendar
+
+| Topic | Change |
+|--------|--------|
+| **Clock & Date 1.3.0** | New setting **Style**: *Classic* (as before, default), *Info* (large clock, week number, sunrise/sunset, today’s events), *Header band* (flat bar with current weather), *Analog* (clock face + digital). Weather/sun times use the place of the weather plugin (or an own place), today’s events come from the SelfMailer calendar plugin on the same dashboard. All styles adapt to the tile size. Source `plugins-pack/clock/index.tsx` added. |
+| **Weather 1.13.0** | Three new layouts that fit any tile size: *List* (days with temperature range bars), *Curve* (24-hour temperature curve with rain bars + day boxes), *Combo* (curve + day list). Head shows today’s high/low. Old layouts unchanged. |
+| **SelfMailer Calendar 1.11.0** | New setting **Style** for the calendar view (▦): *Classic* (default), *Month + list* (upcoming events below the month), *Bars* (coloured event bars with titles when there is room + legend), *Week* (current week, page with ‹ ›), *Next* (only the next event, for very small tiles). |
+
 ### Core app 2.3.1 + plugins (2026-12) — tiles that fit
 
 | Topic | Change |
@@ -164,6 +172,14 @@ After **Update all**: **Ctrl+F5**. Existing plaintext passwords are migrated aut
 ---
 
 ## 🇩🇪 Deutsch
+
+### Plugins (2026-12) — wählbare Ansichten für Uhr, Wetter und Kalender
+
+| Thema | Änderung |
+|--------|--------|
+| **Uhr & Datum 1.3.0** | Neue Einstellung **Ansicht**: *Klassisch* (wie bisher, Standard), *Info* (große Uhr, KW, Sonnenauf-/-untergang, heutige Termine), *Kopfband* (flache Leiste mit Wetter jetzt), *Analog* (Zifferblatt + digital). Wetter/Sonnenzeiten vom Ort des Wetter-Plugins (oder eigener Ort), heutige Termine aus dem SelfMailer-Kalender-Plugin auf demselben Dashboard. Alle Ansichten passen sich der Kachelgröße an. Quelle `plugins-pack/clock/index.tsx` neu. |
+| **Wetter 1.13.0** | Drei neue Layouts, die in jede Kachelgröße passen: *Liste* (Tage mit Temperaturbalken), *Kurve* (24-Stunden-Kurve mit Regenbalken + Tageskästen), *Kombi* (Kurve + Tagesliste). Kopf zeigt Hoch/Tief von heute. Alte Layouts unverändert. |
+| **SelfMailer Kalender 1.11.0** | Neue Einstellung **Ansicht** für die Kalenderansicht (▦): *Klassisch* (Standard), *Monat + Liste* (nächste Termine unter dem Monat), *Striche* (farbige Termin-Striche, mit Titel wenn Platz ist, + Legende), *Woche* (aktuelle Woche, blättern mit ‹ ›), *Nächster* (nur der nächste Termin, für ganz kleine Kacheln). |
 
 ### Kern-App 2.3.1 + Plugins (2026-12) — Kacheln, die passen
 

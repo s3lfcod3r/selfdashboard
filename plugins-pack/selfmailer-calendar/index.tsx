@@ -238,6 +238,66 @@ function monthRange(c: Cursor): { from: string; to: string } {
   return { from: from.toISOString(), to: to.toISOString() }
 }
 
+/** Ansicht im Kalender-Modus (▦): classic = Monat + gewählter Tag, upcoming = Monat + nächste Termine,
+    bars = Monat mit farbigen Termin-Strichen, week = Wochenleiste, next = nur die nächsten Termine. */
+type Look = 'classic' | 'upcoming' | 'bars' | 'week' | 'next'
+const LOOKS: Look[] = ['classic', 'upcoming', 'bars', 'week', 'next']
+function lookOf(v: unknown): Look {
+  return LOOKS.includes(v as Look) ? (v as Look) : 'classic'
+}
+
+/** Breite/Höhe eines Knotens — Callback-Ref, misst auch spät eingehängte Knoten. */
+function useBoxSize(): [(el: HTMLDivElement | null) => void, { w: number; h: number }] {
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!el) return
+    const measure = () => {
+      const r = el.getBoundingClientRect()
+      setSize((p) => (Math.abs(p.w - r.width) < 1 && Math.abs(p.h - r.height) < 1 ? p : { w: r.width, h: r.height }))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [el])
+  return [setEl, size]
+}
+
+/** Montag 00:00 der Woche (mit Versatz in Wochen). */
+function weekStart(offset: number): Date {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + offset * 7)
+  return d
+}
+function weekRange(offset: number): { from: string; to: string } {
+  const from = weekStart(offset)
+  const to = new Date(from)
+  to.setDate(to.getDate() + 6)
+  to.setHours(23, 59, 59, 0)
+  return { from: from.toISOString(), to: to.toISOString() }
+}
+function isoWeek(d: Date): number {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()))
+  const day = t.getUTCDay() || 7
+  t.setUTCDate(t.getUTCDate() + 4 - day)
+  const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1))
+  return Math.ceil(((t.getTime() - y0.getTime()) / 86400000 + 1) / 7)
+}
+/** Kurzes Tages-Label: „Heute“, „Morgen“, sonst „Mi. 9.“. */
+function shortDay(key: string, todayKey: string, de: boolean): string {
+  if (key === todayKey) return de ? 'Heute' : 'Today'
+  const d = new Date(key + 'T12:00:00')
+  const t = new Date(todayKey + 'T12:00:00')
+  if (Math.round((d.getTime() - t.getTime()) / 86400000) === 1) return de ? 'Morgen' : 'Tomorrow'
+  return d.toLocaleDateString(de ? 'de-DE' : 'en-US', { weekday: 'short', day: 'numeric' })
+}
+function srcKey(ev: Ev): string {
+  return ev.source_key || `dav:${ev.dav_account_id ?? 'local'}`
+}
+
 // ---------------------------------------------------------------------------
 // Widget
 // ---------------------------------------------------------------------------
@@ -254,6 +314,10 @@ function Widget({ config }: PluginWidgetProps) {
   const defaultTarget = str(config.defaultTarget) || 'primary'
   const refreshMs = Math.max(60, num(config.refreshSeconds) || 300) * 1000
   const configView: 'month' | 'agenda' = str(config.view) === 'agenda' ? 'agenda' : 'month'
+  const look = lookOf(config.look)
+  const [weekOff, setWeekOff] = useState(0)
+  const [gridRef, gridBox] = useBoxSize()
+  const [nextRef, nextBox] = useBoxSize()
 
   const [events, setEvents] = useState<Ev[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -322,7 +386,16 @@ function Widget({ config }: PluginWidgetProps) {
     try {
       // Monatsansicht: den sichtbaren 6-Wochen-Bereich holen (auch Vergangenheit).
       // Agenda: kommende Termine ab heute (days).
-      const params = view === 'month' ? monthRange(cursor) : { days }
+      // upcoming: Monatsbereich UND die kommenden Tage (für „Nächste Termine“).
+      let params: { days?: number; from?: string; to?: string }
+      if (view !== 'month' || look === 'next') params = { days }
+      else if (look === 'week') params = weekRange(weekOff)
+      else if (look === 'upcoming') {
+        const r = monthRange(cursor)
+        const until = new Date()
+        until.setDate(until.getDate() + days)
+        params = { from: r.from, to: new Date(Math.max(new Date(r.to).getTime(), until.getTime())).toISOString() }
+      } else params = monthRange(cursor)
       const ev = await fetchEvents(base, token, params)
       setEvents(ev)
       setError(null)
@@ -331,7 +404,7 @@ function Widget({ config }: PluginWidgetProps) {
     } finally {
       setLoading(false)
     }
-  }, [base, token, days, view, cursor])
+  }, [base, token, days, view, cursor, look, weekOff])
 
   const { active } = usePollingActive()
 
@@ -508,6 +581,25 @@ function Widget({ config }: PluginWidgetProps) {
 
   const selDayEvents = eventsByDay.get(selDay) ?? []
 
+  // Kommende Termine (ab jetzt; laufende ganztägige zählen ab heute).
+  const todayKey = localDateKey(new Date())
+  const upcoming = useMemo(() => {
+    const nowMs = Date.now()
+    const out: { ev: Ev; key: string }[] = []
+    for (const ev of shownEvents) {
+      const keys = spanKeys(ev)
+      if (ev.all_day) {
+        const k = keys.find((x) => x >= todayKey)
+        if (k) out.push({ ev, key: k })
+      } else {
+        const end = new Date(ev.end || ev.start).getTime()
+        if (Number.isFinite(end) && end >= nowMs) out.push({ ev, key: keys[0] < todayKey ? todayKey : keys[0] })
+      }
+    }
+    out.sort((a, b) => a.key.localeCompare(b.key) || Number(b.ev.all_day) - Number(a.ev.all_day) || a.ev.start.localeCompare(b.ev.start))
+    return out
+  }, [shownEvents, todayKey])
+
   const shell: CSSProperties = {
     height: '100%',
     width: '100%',
@@ -599,8 +691,102 @@ function Widget({ config }: PluginWidgetProps) {
         </div>
       ) : null}
 
-      {/* Monatsraster (1:1 wie das Kalender-Plugin) */}
-      {view === 'month' ? (
+      {view === 'month' && look === 'week' ? (
+        (() => {
+          const ws = weekStart(weekOff)
+          const we = new Date(ws)
+          we.setDate(we.getDate() + 6)
+          const range = `${ws.toLocaleDateString(de ? 'de-DE' : 'en-US', { day: 'numeric', month: ws.getMonth() === we.getMonth() ? undefined : 'short' })}–${we.toLocaleDateString(de ? 'de-DE' : 'en-US', { day: 'numeric', month: 'short' })}`
+          const daysOfWeek = Array.from({ length: 7 }, (_, i) => {
+            const d = new Date(ws)
+            d.setDate(ws.getDate() + i)
+            return d
+          })
+          return (
+            <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                <button type="button" onClick={() => setWeekOff((o) => o - 1)} title="‹" style={navBtn}>‹</button>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 'clamp(11px, 3cqmin, 13px)', fontWeight: 700, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {de ? 'KW' : 'Wk'} {isoWeek(ws)} <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>· {range}</span>
+                </span>
+                {weekOff !== 0 ? (
+                  <button type="button" onClick={() => setWeekOff(0)} style={{ ...navBtn, width: 'auto', height: 22, padding: '0 9px', fontSize: 10, fontWeight: 600 }}>{de ? 'Heute' : 'Today'}</button>
+                ) : null}
+                <button type="button" onClick={() => setWeekOff((o) => o + 1)} title="›" style={navBtn}>›</button>
+                {renderControls()}
+              </div>
+              <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4 }}>
+                {daysOfWeek.map((d, i) => {
+                  const key = localDateKey(d)
+                  const evs = eventsByDay.get(key) ?? []
+                  const isToday = key === todayKey
+                  return (
+                    <div
+                      key={key}
+                      onClick={() => { setSelDay(key); setDayModal(key) }}
+                      style={{ minWidth: 0, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: 3, padding: '5px 4px', borderRadius: 6, cursor: 'pointer', background: i >= 5 ? 'color-mix(in srgb, var(--surface) 70%, var(--bg, var(--surface)))' : 'var(--surface)', border: `1px solid ${isToday ? ACCENT : 'var(--border)'}`, boxShadow: isToday ? `inset 0 0 0 1px ${ACCENT}` : 'none' }}
+                    >
+                      <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>{weekdayLabels(de)[i]}</span>
+                      <span style={{ fontSize: 16, fontWeight: 800, color: isToday ? ACCENT : 'var(--text)', lineHeight: 1 }}>{d.getDate()}</span>
+                      {evs.map((ev) => (
+                        <span
+                          key={ev.id}
+                          onClick={(e) => { e.stopPropagation(); void openEdit(ev) }}
+                          title={`${timeLabel(ev, de)} · ${ev.title}`}
+                          style={{ display: 'block', fontSize: 11, lineHeight: 1.3, color: 'var(--text)', borderLeft: `2px solid ${ev.source_color || CAL_FALLBACK}`, paddingLeft: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexShrink: 0 }}
+                        >
+                          {ev.all_day ? '' : <span style={{ color: 'var(--text-muted)' }}>{timeLabel(ev, de)} </span>}
+                          {ev.title || (de ? '(ohne Titel)' : '(no title)')}
+                        </span>
+                      ))}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        })()
+      ) : view === 'month' && look === 'next' ? (
+        <div ref={nextRef} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4, overflow: 'hidden' }}>
+          {upcoming.length === 0 ? (
+            <p style={{ margin: 0, fontSize: 'clamp(10px, 3cqmin, 13px)', color: 'var(--text-muted)', textAlign: 'center' }}>{de ? 'Keine kommenden Termine 🎉' : 'Nothing coming up 🎉'}</p>
+          ) : (
+            (() => {
+              const first = upcoming[0]
+              const big = Math.max(12, Math.min(18, nextBox.h * 0.22))
+              const rowH = 26
+              const more = Math.max(0, Math.floor((nextBox.h - big * 3.2 - 8) / (rowH + 4)))
+              const weekEnd = localDateKey(new Date(weekStart(0).getTime() + 6 * 86400000))
+              const inWeek = upcoming.filter((u) => u.key <= weekEnd).length
+              const d = new Date(first.key + 'T12:00:00')
+              return (
+                <>
+                  <button type="button" onClick={() => void openEdit(first.ev)} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '4px 6px', border: 'none', borderRadius: 8, background: 'transparent', cursor: 'pointer', textAlign: 'left', minWidth: 0, flexShrink: 0 }}>
+                    <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minWidth: big * 2.6, padding: '3px 6px', borderRadius: 8, background: 'color-mix(in srgb, var(--accent) 16%, transparent)', border: `1px solid ${first.ev.source_color || CAL_FALLBACK}`, flexShrink: 0 }}>
+                      <span style={{ fontSize: Math.max(9, big * 0.6), fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>{d.toLocaleDateString(de ? 'de-DE' : 'en-US', { weekday: 'short' })}</span>
+                      <span style={{ fontSize: big * 1.3, fontWeight: 800, lineHeight: 1, color: ACCENT }}>{d.getDate()}</span>
+                    </span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ display: 'block', fontSize: Math.max(9, big * 0.62), fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {de ? 'Nächster Termin' : 'Next event'} · {shortDay(first.key, todayKey, de)} · {timeLabel(first.ev, de)}
+                      </span>
+                      <span style={{ display: 'block', fontSize: big, fontWeight: 700, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{first.ev.title || (de ? '(ohne Titel)' : '(no title)')}</span>
+                    </span>
+                    {inWeek > 1 && nextBox.w > 260 ? <span style={{ fontSize: Math.max(10, big * 0.66), color: 'var(--text-muted)', flexShrink: 0, whiteSpace: 'nowrap' }}>+{inWeek - 1} {de ? 'diese Woche' : 'this week'}</span> : null}
+                  </button>
+                  {upcoming.slice(1, 1 + more).map(({ ev, key }) => (
+                    <button key={`${ev.id}-${key}`} type="button" onClick={() => void openEdit(ev)} style={{ display: 'flex', gap: 8, height: rowH, flexShrink: 0, minWidth: 0, padding: '0 8px', borderRadius: 6, border: 'none', borderLeft: `3px solid ${ev.source_color || CAL_FALLBACK}`, background: 'var(--surface)', cursor: 'pointer', textAlign: 'left', alignItems: 'center' }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text)', minWidth: '4.2em', flexShrink: 0 }}>{shortDay(key, todayKey, de)}</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)', flexShrink: 0, fontFamily: 'var(--font-mono, monospace)' }}>{timeLabel(ev, de)}</span>
+                      <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ev.title || (de ? '(ohne Titel)' : '(no title)')}</span>
+                    </button>
+                  ))}
+                </>
+              )
+            })()
+          )}
+        </div>
+      ) : view === 'month' ? (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           {/* Navi + Heute in EINER Zeile — spart oben eine ganze Zeile Höhe. */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 5 }}>
@@ -641,6 +827,7 @@ function Widget({ config }: PluginWidgetProps) {
             ))}
           </div>
           <div
+            ref={gridRef}
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(7, 1fr)',
@@ -702,7 +889,28 @@ function Widget({ config }: PluginWidgetProps) {
                       {d.getDate()}
                     </span>
                   </span>
-                  {dayEvs.length > 0
+                  {dayEvs.length > 0 && look === 'bars'
+                    ? (() => {
+                        const cellH = gridBox.h / 6
+                        const cellW = gridBox.w / 7
+                        const withText = cellH >= 40 && cellW >= 44
+                        const per = withText ? Math.max(1, Math.floor((cellH - 20) / 14)) : Math.max(1, Math.min(3, Math.floor((cellH - 16) / 6)))
+                        const shown = dayEvs.slice(0, per)
+                        const extra = dayEvs.length - shown.length
+                        return (
+                          <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, overflow: 'hidden', marginTop: 'auto' }}>
+                            {shown.map((ev, i) =>
+                              withText ? (
+                                <span key={i} style={{ display: 'block', fontSize: 9, lineHeight: '12px', padding: '0 3px', borderRadius: 3, background: `color-mix(in srgb, ${ev.source_color || CAL_FALLBACK} 30%, transparent)`, borderLeft: `2px solid ${ev.source_color || CAL_FALLBACK}`, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'left' }}>{ev.title}</span>
+                              ) : (
+                                <span key={i} style={{ display: 'block', height: 4, borderRadius: 2, background: ev.source_color || CAL_FALLBACK }} />
+                              ),
+                            )}
+                            {extra > 0 ? <span style={{ fontSize: 8, color: 'var(--text-muted)', lineHeight: 1, textAlign: 'center' }}>+{extra}</span> : null}
+                          </span>
+                        )
+                      })()
+                    : dayEvs.length > 0
                     ? (() => {
                         // Ein Punkt je Person/Kalender, der an diesem Tag etwas hat —
                         // so sieht man auf einen Blick, WER wann Termine hat. Farbe =
@@ -734,6 +942,51 @@ function Widget({ config }: PluginWidgetProps) {
           {/* Termine des gewählten Tages — wie die Detailliste im Kalender-Plugin.
               maxHeight deckelt die Liste, damit das Monatsraster bei vielen
               Terminen nicht klein wird; die Liste scrollt stattdessen intern. */}
+          {look === 'upcoming' ? (
+            <div style={{ marginTop: 6, maxHeight: '42%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                <p style={{ margin: 0, flex: 1, fontSize: 'clamp(9px, 2.4cqmin, 11px)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>
+                  {de ? 'Nächste Termine' : 'Upcoming'}
+                </p>
+                {renderControls()}
+              </div>
+              <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {upcoming.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: 'clamp(9px, 2.4cqmin, 11px)', color: 'var(--text-muted)' }}>{de ? 'Keine kommenden Termine' : 'Nothing coming up'}</p>
+                ) : (
+                  upcoming.slice(0, 20).map(({ ev, key }, i) => (
+                    <button
+                      key={`${ev.id}-${key}`}
+                      type="button"
+                      onClick={() => void openEdit(ev)}
+                      title={`${ev.title}${ev.location ? `\n📍 ${ev.location}` : ''}${ev.source_name ? `\n🗓 ${ev.source_name}` : ''}`}
+                      style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0, padding: '5px 8px', borderRadius: 6, border: 'none', borderLeft: `3px solid ${ev.source_color || CAL_FALLBACK}`, background: i === 0 && key === todayKey ? 'color-mix(in srgb, var(--accent) 14%, var(--surface))' : 'var(--surface)', cursor: 'pointer', textAlign: 'left', flexShrink: 0 }}
+                    >
+                      <span style={{ fontSize: 'clamp(9px, 2.4cqmin, 11px)', fontWeight: 700, color: 'var(--text)', flexShrink: 0, minWidth: '4.2em' }}>{shortDay(key, todayKey, de)}</span>
+                      <span style={{ fontSize: 'clamp(9px, 2.4cqmin, 11px)', color: 'var(--text-muted)', flexShrink: 0, fontVariantNumeric: 'tabular-nums', fontFamily: 'var(--font-mono, monospace)' }}>{timeLabel(ev, de)}</span>
+                      <span style={{ flex: 1, minWidth: 0, fontSize: 'clamp(10px, 2.8cqmin, 12px)', color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ev.title || (de ? '(ohne Titel)' : '(no title)')}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          ) : look === 'bars' ? (
+            <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, minWidth: 0 }}>
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap', gap: '2px 10px', maxHeight: 30, overflow: 'hidden' }}>
+                {(() => {
+                  const m = new Map<string, { name: string; color: string }>()
+                  for (const ev of shownEvents) if (!m.has(srcKey(ev))) m.set(srcKey(ev), { name: ev.source_name || (de ? 'Kalender' : 'Calendar'), color: ev.source_color || CAL_FALLBACK })
+                  return [...m.entries()].map(([k, v]) => (
+                    <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'clamp(8px, 2.2cqmin, 10px)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      <span style={{ width: 12, height: 4, borderRadius: 2, background: v.color, flexShrink: 0 }} />
+                      {v.name}
+                    </span>
+                  ))
+                })()}
+              </div>
+              {renderControls(selDay)}
+            </div>
+          ) : (
           <div style={{ marginTop: 6, maxHeight: '30%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
             {/* Tageszeile mit Bedienknoepfen rechts (spart die obere Leiste). */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
@@ -800,6 +1053,7 @@ function Widget({ config }: PluginWidgetProps) {
               )}
             </div>
           </div>
+          )}
         </div>
       ) : (
       /* Agenda-Liste — Bedienknoepfe oben rechts, Liste darunter scrollbar. */
@@ -1263,8 +1517,29 @@ function Settings({ config, onChange }: PluginSettingsProps) {
     }
   }, [config.base, config.token, de])
 
+  const look = lookOf(config.look)
+  const lookNames: Record<Look, [string, string, string, string]> = {
+    classic: ['Klassisch', 'Classic', 'Monat und darunter der gewählte Tag.', 'Month with the selected day below.'],
+    upcoming: ['Monat + Liste', 'Month + list', 'Monat und darunter die nächsten Termine.', 'Month with upcoming events below.'],
+    bars: ['Striche', 'Bars', 'Monat mit farbigen Termin-Strichen (mit Titel, wenn Platz ist) und Legende.', 'Month with coloured event bars (titles when there is room) and a legend.'],
+    week: ['Woche', 'Week', 'Die aktuelle Woche mit allen Terminen, blättern mit ‹ ›.', 'The current week with all events, page with ‹ ›.'],
+    next: ['Nächster', 'Next', 'Nur der nächste Termin – für ganz kleine Kacheln; weitere, wenn Platz ist.', 'Only the next event – for very small tiles; more when there is room.'],
+  }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div>
+        <label style={lbl}>{de ? 'Ansicht' : 'Style'}</label>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 4 }}>
+          {LOOKS.map((l) => (
+            <button key={l} type="button" onClick={() => onChange('look', l)} style={{ padding: '6px 2px', borderRadius: 6, fontSize: 11, fontWeight: 600, cursor: 'pointer', border: `1px solid ${look === l ? ACCENT : 'var(--border)'}`, background: look === l ? 'color-mix(in srgb, var(--accent) 18%, transparent)' : 'var(--surface)', color: look === l ? ACCENT : 'var(--text)' }}>
+              {de ? lookNames[l][0] : lookNames[l][1]}
+            </button>
+          ))}
+        </div>
+        <p style={{ fontSize: 10, color: 'var(--text-muted)', margin: '6px 0 0', lineHeight: 1.45 }}>
+          {de ? lookNames[look][2] : lookNames[look][3]} {de ? 'Der Knopf ☰ im Widget schaltet weiter auf die reine Terminliste.' : 'The ☰ button in the widget still switches to the plain list.'}
+        </p>
+      </div>
       <div>
         <label style={lbl}>{de ? 'SelfMailer Basis-URL' : 'SelfMailer base URL'}</label>
         <input
@@ -1375,7 +1650,7 @@ export const meta: PluginMeta = {
   name: 'SelfMailer Kalender',
   description:
     'Kommende Termine aus SelfMailer anzeigen UND neue anlegen — direkt in SelfMailer mit automatischem Google-Push. Quelle: SelfMailer-Server (Basis-URL + Token).',
-  version: '1.9.0',
+  version: '1.11.0',
   author: 'SelfDashboard',
   category: 'productivity',
   icon: '📅',
@@ -1389,6 +1664,7 @@ export const meta: PluginMeta = {
     { key: 'showAdd', label: 'Termine anlegen erlauben', type: 'boolean', defaultValue: true },
     { key: 'showTitle', label: 'Titel anzeigen', type: 'boolean', defaultValue: true },
     { key: 'title', label: 'Widget-Titel', type: 'text', defaultValue: 'Kalender' },
+    { key: 'look', label: 'Ansicht', type: 'text', defaultValue: 'classic' },
   ],
 }
 
