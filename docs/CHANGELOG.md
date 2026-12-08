@@ -12,7 +12,7 @@ This file summarizes **notable plugin and API behaviour** that may not fit in th
 |--------|--------|
 | **Menu position** | “Size & appearance” opens beside the tile instead of over it. **New image.** |
 | **App Bookmarks 1.8.0** | Fit mode (default, unless “fixed tile size”): columns and tile height are computed from the tile size so all links fit; below ~22 px tile height icons only. Favicon fallback and `javascript:` guard kept. Source `plugins-pack/bookmarks/index.tsx` restored (from 1.6.2 + later changes). |
-| **Fritzbox Internet Verlauf 2.6.0** | Compact view when the throughput panel is under 150 px high or 230 px wide. Patched into the built `widget.js` (no source for 2.5.x in the repo). |
+| **Fritzbox Internet Verlauf 2.6.0 / 2.6.1** | Compact view when the throughput panel is under 150 px high or 230 px wide. **2.6.1:** shows the last measured value instead of “—” when no live value is available yet. Patched into the built `widget.js` (no source for 2.5.x in the repo). |
 | **Selfstream · Emby · Jellyfin 1.5.0** | Three views by tile size: line, card (title, episode/year, progress), detail (+ device · client · play method). No minimum size in `defaultLayout`. |
 
 ### Core app 2.3.0 (2026-12) — free tile sizes
@@ -171,7 +171,7 @@ After **Update all**: **Ctrl+F5**. Existing plaintext passwords are migrated aut
 |--------|--------|
 | **Menü-Position** | „Größe & Darstellung“ öffnet neben der Kachel statt darüber. **Neues Image.** |
 | **App-Lesezeichen 1.8.0** | Einpassen (Standard, außer bei „feste Kachelgröße“): Spalten und Kachelhöhe werden aus der Kachelgröße berechnet, alle Links passen hinein; unter ca. 22 px Kachelhöhe nur Symbole. Favicon-Ersatz und `javascript:`-Schutz bleiben. Quelle `plugins-pack/bookmarks/index.tsx` wiederhergestellt (aus 1.6.2 + späteren Änderungen). |
-| **Fritzbox Internet Verlauf 2.6.0** | Kompakt-Ansicht, wenn die Durchsatz-Fläche unter 150 px hoch oder 230 px breit ist. Gezielt ins gebaute `widget.js` eingesetzt (keine Quelle für 2.5.x im Repo). |
+| **Fritzbox Internet Verlauf 2.6.0 / 2.6.1** | Kompakt-Ansicht, wenn die Durchsatz-Fläche unter 150 px hoch oder 230 px breit ist. **2.6.1:** zeigt den letzten Messwert statt „—“, solange kein Live-Wert da ist. Gezielt ins gebaute `widget.js` eingesetzt (keine Quelle für 2.5.x im Repo). |
 | **Selfstream · Emby · Jellyfin 1.5.0** | Drei Ansichten nach Kachelgröße: Zeile, Karte (Titel, Folge/Jahr, Fortschritt), Details (+ Gerät · App · Wiedergabeart). Keine Mindestgröße mehr in `defaultLayout`. |
 
 ### Kern-App 2.3.0 (2026-12) — freie Kachelgrößen
