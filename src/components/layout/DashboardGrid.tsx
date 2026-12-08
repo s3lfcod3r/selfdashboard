@@ -8,11 +8,10 @@ import { WidgetWrapper } from '@/components/plugins/WidgetWrapper'
 import { LayoutGrid } from 'lucide-react'
 import { t } from '@/lib/i18n'
 import type { PluginInstance } from '@/types'
+import { FINE_COLS, MIN_FINE, fineRowHeight, fromFine, toFine } from '@/lib/gridUnits'
 import 'react-grid-layout/css/styles.css'
 import 'react-resizable/css/styles.css'
 
-const COLS = 12
-const ROW_HEIGHT = 48
 /** Schmal (unter 768px Rasterbreite): Handy, gestapelt. */
 const PHONE_BREAKPOINT_PX = 768
 /** Ab dieser Rasterbreite: Desktop (12 Spalten). Zwischen PHONE und diesem Wert: Tablet. */
@@ -31,16 +30,14 @@ function stackedRowBoost(pluginId: string): number {
   return Math.min(24, Math.round(n))
 }
 
-/** Plugin-Meta minW/minH gilt für das Raster (überschreibt alte gespeicherte Mindestwerte). */
-function pluginLayoutMins(pluginId: string, layout?: PluginInstance['layout']): { minW: number; minH: number } {
-  const meta = pluginRegistry.get(pluginId)?.meta.defaultLayout
-  return {
-    minW: meta?.minW ?? layout?.minW ?? 1,
-    minH: meta?.minH ?? layout?.minH ?? 1,
-  }
-}
+/*
+ * Keine Mindestgröße mehr aus Plugin-Meta oder alten Layouts: jede Kachel lässt
+ * sich frei bis auf einen Feinschritt verkleinern. defaultLayout aus der Meta
+ * ist nur noch die Startgröße beim Hinzufügen (PluginStoreModal).
+ * Alle Werte im Raster sind Feinschritte (siehe lib/gridUnits).
+ */
 
-/** Handy: eine Spalte — h/minH aus layoutPhone falls gesetzt, sonst Desktop-layout. */
+/** Handy: eine Spalte — h aus layoutPhone falls gesetzt, sonst Desktop-layout. */
 function buildStackedLayout(plugins: PluginInstance[]): Layout[] {
   const sorted = [...plugins].sort((a, b) => {
     const ay = a.layout?.y ?? 0
@@ -50,14 +47,11 @@ function buildStackedLayout(plugins: PluginInstance[]): Layout[] {
   })
   let y = 0
   return sorted.map((p) => {
-    const boost = stackedRowBoost(p.pluginId)
+    const boost = toFine(stackedRowBoost(p.pluginId), 0)
     const base = p.layout
     const ph = p.layoutPhone ?? {}
-    const baseH = Math.max(1, Math.round(ph.h !== undefined ? ph.h : base?.h ?? 4))
+    const baseH = Math.max(MIN_FINE, toFine(ph.h !== undefined ? ph.h : base?.h, 4))
     const h = baseH + boost
-    const mins = pluginLayoutMins(p.pluginId, base)
-    const minBase = Math.max(1, Math.round(ph.minH !== undefined ? ph.minH : mins.minH))
-    const minH = minBase + boost
     const item: Layout = {
       i: p.instanceId,
       x: 0,
@@ -65,7 +59,7 @@ function buildStackedLayout(plugins: PluginInstance[]): Layout[] {
       w: 1,
       h,
       minW: 1,
-      minH,
+      minH: MIN_FINE,
     }
     y += h
     return item
@@ -79,15 +73,14 @@ function buildTabletLayout(plugins: PluginInstance[]): Layout[] {
     const o = p.layoutTablet ?? {}
     const rawY = o.y !== undefined ? o.y : base.y
     const y = typeof rawY === 'number' && Number.isFinite(rawY) ? rawY : 0
-    const mins = pluginLayoutMins(p.pluginId, base)
     return {
       i: p.instanceId,
-      x: o.x !== undefined ? o.x : base.x ?? 0,
-      y,
-      w: Math.max(1, Math.round(o.w !== undefined ? o.w : base.w ?? 4)),
-      h: Math.max(1, Math.round(o.h !== undefined ? o.h : base.h ?? 4)),
-      minW: o.minW ?? mins.minW,
-      minH: o.minH ?? mins.minH,
+      x: toFine(o.x !== undefined ? o.x : base.x, 0),
+      y: toFine(y, 0),
+      w: Math.max(MIN_FINE, toFine(o.w !== undefined ? o.w : base.w, 4)),
+      h: Math.max(MIN_FINE, toFine(o.h !== undefined ? o.h : base.h, 4)),
+      minW: MIN_FINE,
+      minH: MIN_FINE,
     }
   })
 }
@@ -145,7 +138,8 @@ export function DashboardGrid() {
   const isPhone = containerWidth < PHONE_BREAKPOINT_PX
   const isTablet = !isPhone && containerWidth < DESKTOP_BREAKPOINT_PX
   const layoutMode = isPhone ? 'phone' : isTablet ? 'tablet' : 'desktop'
-  const gridCols = isPhone ? 1 : COLS
+  const gridCols = isPhone ? 1 : FINE_COLS
+  const gap = Math.max(0, Number(gridGap) || 0)
 
   useLayoutEffect(() => {
     layoutPersistReadyRef.current = false
@@ -160,15 +154,14 @@ export function DashboardGrid() {
       plugins.map((p) => {
         const rawY = p.layout?.y
         const y = typeof rawY === 'number' && Number.isFinite(rawY) ? rawY : 0
-        const mins = pluginLayoutMins(p.pluginId, p.layout)
         return {
           i: p.instanceId,
-          x: p.layout?.x ?? 0,
-          y,
-          w: p.layout?.w ?? 4,
-          h: p.layout?.h ?? 4,
-          minW: mins.minW,
-          minH: mins.minH,
+          x: toFine(p.layout?.x, 0),
+          y: toFine(y, 0),
+          w: Math.max(MIN_FINE, toFine(p.layout?.w, 4)),
+          h: Math.max(MIN_FINE, toFine(p.layout?.h, 4)),
+          minW: MIN_FINE,
+          minH: MIN_FINE,
         }
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- registryVersion intentionally recomputes layout when the plugin registry changes (min sizes load async)
@@ -217,42 +210,36 @@ export function DashboardGrid() {
       if (layoutMode === 'phone') {
         next.forEach((item) => {
           const p = plugins.find((pr) => pr.instanceId === item.i)
-          const boost = p ? stackedRowBoost(p.pluginId) : 0
-          const prev = p?.layout
           if (!p) return
-          const minStoreH = Math.max(1, p.layoutPhone?.minH ?? prev?.minH ?? 1)
-          if (!prev) {
-            const savedH = Math.max(1, item.h - boost)
-            updatePluginLayoutPhone(item.i, { h: Math.max(minStoreH, savedH) })
-            return
-          }
-          const savedH = Math.max(minStoreH, item.h - boost)
+          const boost = toFine(stackedRowBoost(p.pluginId), 0)
+          const savedH = fromFine(Math.max(MIN_FINE, item.h - boost))
+          if (p.layoutPhone?.h === savedH) return
           updatePluginLayoutPhone(item.i, { h: savedH })
         })
         return
       }
+      const fromItem = (item: Layout) => ({
+        x: fromFine(item.x),
+        y: fromFine(item.y),
+        w: fromFine(Math.max(MIN_FINE, item.w)),
+        h: fromFine(Math.max(MIN_FINE, item.h)),
+      })
       if (layoutMode === 'tablet') {
         next.forEach((item) => {
           const p = plugins.find((pr) => pr.instanceId === item.i)
           if (!p) return
-          updatePluginLayoutTablet(item.i, {
-            x: item.x,
-            y: item.y,
-            w: item.w,
-            h: item.h,
-          })
+          updatePluginLayoutTablet(item.i, fromItem(item))
         })
         return
       }
       next.forEach((item) => {
         const p = plugins.find((pr) => pr.instanceId === item.i)
-        updatePluginLayout(item.i, {
-          ...(p?.layout ?? { x: 0, y: 0, w: 4, h: 4, minW: 1, minH: 1 }),
-          x: item.x,
-          y: item.y,
-          w: item.w,
-          h: item.h,
-        })
+        const prev = p?.layout ?? { x: 0, y: 0, w: 4, h: 4 }
+        // Alte Mindestwerte aus dem gespeicherten Layout fallen weg — sie sperrten das Verkleinern.
+        const { minW: _minW, minH: _minH, ...rest } = prev
+        void _minW
+        void _minH
+        updatePluginLayout(item.i, { ...rest, ...fromItem(item) })
       })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- registryVersion intentionally re-binds the callback on registry change
@@ -307,7 +294,7 @@ export function DashboardGrid() {
           </div>
         )}
 
-        <div ref={measureRef} style={{ width: '100%', minWidth: 0 }}>
+        <div ref={measureRef} style={{ width: '100%', minWidth: 0, overflowX: 'clip' }}>
         {/* Kein key={layoutMode}: ein Remount würde beim Breakpoint-Wechsel ALLE
             Widgets neu mounten (jedes lädt seine Daten neu). RGL übernimmt
             layout/cols als kontrollierte Props; das rAF-Gate in
@@ -316,19 +303,20 @@ export function DashboardGrid() {
           className="layout"
           layout={gridLayout}
           cols={gridCols}
-          rowHeight={ROW_HEIGHT}
-          width={containerWidth}
+          rowHeight={fineRowHeight(gap)}
+          width={containerWidth + gap}
           compactType={isPhone ? null : 'vertical'}
           isDraggable={editMode && !isPhone}
           isResizable={editMode}
           onLayoutChange={handleLayoutChange}
-          margin={[gridGap, gridGap]}
+          margin={[0, 0]}
           containerPadding={[0, 0]}
           draggableHandle=".drag-handle"
           resizeHandles={['se', 's', 'e']}
         >
           {plugins.map((instance) => (
-            <div key={instance.instanceId} style={{ height: '100%', width: '100%', minHeight: 0, minWidth: 0 }}>
+            // Abstand als Innenrand rechts/unten: das Feinraster läuft ohne RGL-margin (lib/gridUnits).
+            <div key={instance.instanceId} style={{ height: '100%', width: '100%', minHeight: 0, minWidth: 0, boxSizing: 'border-box', padding: `0 ${gap}px ${gap}px 0` }}>
               <WidgetWrapper instance={instance} editMode={editMode} layoutMode={layoutMode} />
             </div>
           ))}
@@ -338,8 +326,15 @@ export function DashboardGrid() {
         <style>{`
           .react-grid-item.react-grid-placeholder {
             background: var(--accent) !important;
+            background-clip: content-box !important;
+            box-sizing: border-box !important;
+            padding: 0 ${gap}px ${gap}px 0 !important;
             opacity: 0.12 !important;
             border-radius: 14px !important;
+          }
+          .react-resizable-handle-se {
+            right: ${gap}px !important;
+            bottom: ${gap}px !important;
           }
           .react-resizable-handle {
             opacity: ${editMode ? '0.7' : '0'} !important;
@@ -351,8 +346,8 @@ export function DashboardGrid() {
           }
           /* South handle - bottom center */
           .react-resizable-handle-s {
-            bottom: 0px !important;
-            left: 50% !important;
+            bottom: ${gap}px !important;
+            left: calc(50% - ${gap / 2}px) !important;
             margin-left: -10px !important;
             cursor: s-resize !important;
             width: 20px !important;
@@ -360,8 +355,8 @@ export function DashboardGrid() {
           }
           /* East handle - right center */
           .react-resizable-handle-e {
-            right: 0px !important;
-            top: 50% !important;
+            right: ${gap}px !important;
+            top: calc(50% - ${gap / 2}px) !important;
             margin-top: -10px !important;
             cursor: e-resize !important;
             width: 10px !important;

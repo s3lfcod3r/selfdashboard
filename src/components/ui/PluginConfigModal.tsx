@@ -16,19 +16,23 @@ interface Props {
   onClose: () => void
 }
 
-function parseOptPositiveInt(s: string): number | undefined {
-  const x = s.trim()
+/** Raster-Werte in Viertel-Schritten (Feinraster, lib/gridUnits); Komma wird akzeptiert. */
+function parseQuarter(s: string): number | undefined {
+  const x = s.trim().replace(',', '.')
   if (!x) return undefined
-  const n = Math.round(Number(x))
-  if (!Number.isFinite(n) || n < 1) return undefined
+  const n = Math.round(Number(x) * 4) / 4
+  return Number.isFinite(n) ? n : undefined
+}
+
+function parseOptPositiveInt(s: string): number | undefined {
+  const n = parseQuarter(s)
+  if (n === undefined || n < 0.25) return undefined
   return n
 }
 
 function parseOptNonNegInt(s: string): number | undefined {
-  const x = s.trim()
-  if (!x) return undefined
-  const n = Math.round(Number(x))
-  if (!Number.isFinite(n) || n < 0) return undefined
+  const n = parseQuarter(s)
+  if (n === undefined || n < 0) return undefined
   return n
 }
 
@@ -208,11 +212,11 @@ export function PluginConfigModal({ instance, open, onClose }: Props) {
               <div style={{ display: 'grid', gap: '10px', marginBottom: '16px' }}>
                 <label style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                   {t(locale, 'responsiveHeight')}
-                  <input style={{ ...fieldInput, marginTop: '4px' }} value={phoneH} onChange={(e) => setPhoneH(e.target.value)} inputMode="numeric" />
+                  <input style={{ ...fieldInput, marginTop: '4px' }} value={phoneH} onChange={(e) => setPhoneH(e.target.value)} inputMode="decimal" />
                 </label>
                 <label style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                   {t(locale, 'responsiveMinHeight')}
-                  <input style={{ ...fieldInput, marginTop: '4px' }} value={phoneMinH} onChange={(e) => setPhoneMinH(e.target.value)} inputMode="numeric" />
+                  <input style={{ ...fieldInput, marginTop: '4px' }} value={phoneMinH} onChange={(e) => setPhoneMinH(e.target.value)} inputMode="decimal" />
                 </label>
               </div>
 
@@ -225,23 +229,23 @@ export function PluginConfigModal({ instance, open, onClose }: Props) {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <label style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                   {t(locale, 'responsiveWidth')}
-                  <input style={{ ...fieldInput, marginTop: '4px' }} value={tabW} onChange={(e) => setTabW(e.target.value)} inputMode="numeric" />
+                  <input style={{ ...fieldInput, marginTop: '4px' }} value={tabW} onChange={(e) => setTabW(e.target.value)} inputMode="decimal" />
                 </label>
                 <label style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                   {t(locale, 'responsiveHeight')}
-                  <input style={{ ...fieldInput, marginTop: '4px' }} value={tabH} onChange={(e) => setTabH(e.target.value)} inputMode="numeric" />
+                  <input style={{ ...fieldInput, marginTop: '4px' }} value={tabH} onChange={(e) => setTabH(e.target.value)} inputMode="decimal" />
                 </label>
                 <label style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                   {t(locale, 'responsivePosX')}
-                  <input style={{ ...fieldInput, marginTop: '4px' }} value={tabX} onChange={(e) => setTabX(e.target.value)} inputMode="numeric" />
+                  <input style={{ ...fieldInput, marginTop: '4px' }} value={tabX} onChange={(e) => setTabX(e.target.value)} inputMode="decimal" />
                 </label>
                 <label style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                   {t(locale, 'responsivePosY')}
-                  <input style={{ ...fieldInput, marginTop: '4px' }} value={tabY} onChange={(e) => setTabY(e.target.value)} inputMode="numeric" />
+                  <input style={{ ...fieldInput, marginTop: '4px' }} value={tabY} onChange={(e) => setTabY(e.target.value)} inputMode="decimal" />
                 </label>
                 <label style={{ gridColumn: '1 / -1', fontSize: '12px', color: 'var(--text-muted)' }}>
                   {t(locale, 'responsiveMinHeight')}
-                  <input style={{ ...fieldInput, marginTop: '4px' }} value={tabMinH} onChange={(e) => setTabMinH(e.target.value)} inputMode="numeric" />
+                  <input style={{ ...fieldInput, marginTop: '4px' }} value={tabMinH} onChange={(e) => setTabMinH(e.target.value)} inputMode="decimal" />
                 </label>
               </div>
             </div>

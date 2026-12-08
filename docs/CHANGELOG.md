@@ -6,6 +6,14 @@ This file summarizes **notable plugin and API behaviour** that may not fit in th
 
 ## 🇬🇧 English
 
+### Core app 2.3.0 (2026-12) — free tile sizes
+
+| Topic | Change |
+|--------|--------|
+| **Finer grid** | 48 columns and a quarter of the old row height (internally 4 fine steps per old unit). Layouts are still stored in the old units, now with quarter values (e.g. `w: 2.25`); integer layouts render pixel-identical. Gaps are applied as inner right/bottom padding of each tile so a row keeps its height. |
+| **No minimum sizes** | `defaultLayout.minW/minH` from plugin meta and old saved `minW/minH` no longer limit resizing; `defaultLayout` is only the start size when a plugin is added. |
+| **Size & appearance menu** | Per tile in edit mode: width/height in fine steps, content size 30–200 % (`__zoom`), inner padding (`__padding`), background `normal` / `clear` / `none` (`__bg`), reset. **New image.** |
+
 ### Core app 2.2.1 (2026-10) — Plugin Store
 
 | Topic | Change |
@@ -147,6 +155,14 @@ After **Update all**: **Ctrl+F5**. Existing plaintext passwords are migrated aut
 ---
 
 ## 🇩🇪 Deutsch
+
+### Kern-App 2.3.0 (2026-12) — freie Kachelgrößen
+
+| Thema | Änderung |
+|--------|--------|
+| **Feineres Raster** | 48 Spalten und ein Viertel der alten Zeilenhöhe (intern 4 Feinschritte je alter Einheit). Gespeichert wird weiter in alten Einheiten, jetzt mit Viertel-Werten (z. B. `w: 2.25`); ganzzahlige Layouts sehen pixelgenau gleich aus. Der Abstand wird als Innenrand rechts/unten jeder Kachel umgesetzt, damit eine Zeile ihre Höhe behält. |
+| **Keine Mindestgrößen** | `defaultLayout.minW/minH` aus der Plugin-Meta und alte gespeicherte `minW/minH` begrenzen das Verkleinern nicht mehr; `defaultLayout` ist nur noch die Startgröße beim Hinzufügen. |
+| **Menü „Größe & Darstellung“** | Pro Kachel im Bearbeitungsmodus: Breite/Höhe in Feinschritten, Inhaltsgröße 30–200 % (`__zoom`), Innenabstand (`__padding`), Hintergrund `normal` / `clear` / `none` (`__bg`), Zurücksetzen. **Neues Image.** |
 
 ### Kern-App 2.2.1 (2026-10) — Plugin-Store
 

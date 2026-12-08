@@ -255,6 +255,19 @@ html {
   transform: translateY(-3px);
 }
 
+/* ── Kachel-Hintergrund pro Kachel (Menü „Größe & Darstellung“) ──
+   clear = durchsichtig, Rahmen bleibt · none = ohne Fläche und Rahmen. */
+.widget-panel.sd-panel-bg-clear,
+.widget-panel.sd-panel-bg-none {
+  background: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+.widget-panel.sd-panel-bg-none {
+  border-color: transparent !important;
+}
+.widget-panel.sd-panel-bg-none::before { display: none; }
+
 [data-theme="self"] .card {
   background: linear-gradient(180deg, var(--surface), var(--section));
 }

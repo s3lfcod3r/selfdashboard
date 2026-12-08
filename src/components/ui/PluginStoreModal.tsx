@@ -547,12 +547,9 @@ export function PluginStoreModal({ open, onClose }: Props) {
           layout: {
             x: 0,
             y: nextY,
+            // Meta-Größe ist nur die Startgröße — keine Mindest-/Höchstwerte, frei skalierbar.
             w,
             h,
-            minW: fromMeta.minW,
-            minH: fromMeta.minH,
-            maxW: fromMeta.maxW,
-            maxH: fromMeta.maxH,
           },
         })
         setAdded((prev) => new Set(prev).add(pluginId))

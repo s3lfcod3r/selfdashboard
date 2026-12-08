@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { X, GripVertical, Settings, ZoomIn, ZoomOut, Box, Loader2, Copy, Check } from 'lucide-react'
+import { X, GripVertical, Settings, Loader2, Copy, Check, SlidersHorizontal, RotateCcw } from 'lucide-react'
 import { pluginRegistry } from '@/lib/pluginRegistry'
 import {
   getPluginVolumeLoadPhase,
@@ -15,10 +15,9 @@ import { useCanUsePlugin } from '@/components/layout/AuthUserMenu'
 import { PluginConfigModal } from '@/components/ui/PluginConfigModal'
 import { Portal } from '@/components/ui/Portal'
 import type { PluginInstance } from '@/types'
+import { FINE_COLS, MIN_FINE, fromFine, toFine } from '@/lib/gridUnits'
 
 export type WidgetLayoutMode = 'phone' | 'tablet' | 'desktop'
-
-const GRID_COLS = 12
 
 interface Props {
   instance: PluginInstance
@@ -26,10 +25,21 @@ interface Props {
   layoutMode?: WidgetLayoutMode
 }
 
+/** Inhaltsgröße pro Kachel (Zoom des Plugin-Inhalts). */
+const ZOOM_MIN = 0.3
+const ZOOM_MAX = 2
+const ZOOM_STEP = 0.05
+
 function coercePluginZoom(v: unknown): number {
   const n = typeof v === 'number' ? v : Number(v)
   if (!Number.isFinite(n) || n <= 0) return 1
-  return Math.min(2, Math.max(0.5, Math.round(n * 10) / 10))
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(n * 20) / 20))
+}
+
+export type PanelBackground = 'normal' | 'clear' | 'none'
+
+function coerceBackground(v: unknown): PanelBackground {
+  return v === 'clear' || v === 'none' ? v : 'normal'
 }
 
 function coercePadding(v: unknown): number {
@@ -96,12 +106,76 @@ function LazyMount({ eager, children }: { eager: boolean; children: ReactNode })
   )
 }
 
+const iconBtn = (active: boolean): React.CSSProperties => ({
+  background: active ? 'var(--accent)' : 'var(--surface)',
+  border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+  borderRadius: '5px', padding: '4px 5px', cursor: 'pointer',
+  color: active ? '#fff' : 'var(--text-muted)', display: 'flex', alignItems: 'center',
+})
+
+const segBtn = (active: boolean): React.CSSProperties => ({
+  flex: 1, padding: '5px 4px', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 600,
+  background: active ? 'var(--accent)' : 'var(--surface-2, var(--surface))',
+  border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+  color: active ? '#fff' : 'var(--text)',
+})
+
+const menuBtn: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: '5px', padding: '5px 8px', borderRadius: '6px',
+  background: 'var(--surface-2, var(--surface))', border: '1px solid var(--border)',
+  color: 'var(--text)', cursor: 'pointer', fontSize: '11px', fontWeight: 600,
+}
+
+const menuTitle: React.CSSProperties = {
+  fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em',
+  color: 'var(--text-muted)', margin: 0,
+}
+
+function Stepper({ label, value, canDec, canInc, onDec, onInc }: {
+  label: string
+  value: string
+  canDec: boolean
+  canInc: boolean
+  onDec: () => void
+  onInc: () => void
+}) {
+  const btn = (active: boolean): React.CSSProperties => ({
+    width: '26px', height: '24px', borderRadius: '6px', cursor: active ? 'pointer' : 'default',
+    background: 'var(--surface-2, var(--surface))', border: '1px solid var(--border)',
+    color: active ? 'var(--text)' : 'var(--border)', fontSize: '14px', fontWeight: 700, lineHeight: 1,
+  })
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+      <span style={{ flex: 1, color: 'var(--text-muted)' }}>{label}</span>
+      <button style={btn(canDec)} disabled={!canDec} onClick={onDec} aria-label={`${label} −`}>−</button>
+      <span style={{ minWidth: '58px', textAlign: 'center', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{value}</span>
+      <button style={btn(canInc)} disabled={!canInc} onClick={onInc} aria-label={`${label} +`}>+</button>
+    </div>
+  )
+}
+
 export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Props) {
   const [hovering, setHovering] = useState(false)
   const [configOpen, setConfigOpen] = useState(false)
   const [copyOpen, setCopyOpen] = useState(false)
   const [copiedTo, setCopiedTo] = useState<string | null>(null)
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null)
+  const [panelOpen, setPanelOpen] = useState(false)
+  const [panelPos, setPanelPos] = useState<{ top: number; left: number } | null>(null)
+  useEffect(() => {
+    if (!editMode) {
+      setPanelOpen(false)
+      setCopyOpen(false)
+    }
+  }, [editMode])
+  useEffect(() => {
+    if (!panelOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPanelOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [panelOpen])
   // Granulare Selektoren statt useDashboardStore() ohne Selektor: sonst
   // re-rendert JEDES Widget bei jeder Store-Änderung (DashboardGrid-Muster).
   // Aktionen sind in Zustand stabile Referenzen → einzelne Selektoren genügen.
@@ -127,38 +201,34 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
 
   const pluginZoom = coercePluginZoom(instance.config.__zoom)
   const pluginPadding = coercePadding(instance.config.__padding)
-  const canZoomIn = pluginZoom < 2
-  const canZoomOut = pluginZoom > 0.5
+  const panelBg = coerceBackground(instance.config.__bg)
 
   const setPluginZoom = (zoom: number) =>
     updatePluginConfig(instance.instanceId, { __zoom: coercePluginZoom(zoom) })
   const setPluginPadding = (p: number) =>
     updatePluginConfig(instance.instanceId, { __padding: coercePadding(p) })
+  const setPanelBg = (bg: PanelBackground) =>
+    updatePluginConfig(instance.instanceId, { __bg: bg })
+  const resetAppearance = () =>
+    updatePluginConfig(instance.instanceId, { __zoom: 1, __padding: 8, __bg: 'normal' })
+
+  // Größe in Feinschritten (lib/gridUnits) — keine Mindestgröße aus Plugin-Meta mehr.
   const base = instance.layout
-  const metaLayout = registered?.meta.defaultLayout
-  const toolbarH =
+  const sizeH = toFine(
     layoutMode === 'phone'
-      ? (instance.layoutPhone?.h ?? base.h ?? 4)
+      ? (instance.layoutPhone?.h ?? base.h)
       : layoutMode === 'tablet'
-        ? (instance.layoutTablet?.h ?? base.h ?? 4)
-        : (base.h ?? 4)
-  const minToolbarH =
+        ? (instance.layoutTablet?.h ?? base.h)
+        : base.h,
+    4,
+  )
+  const sizeW =
     layoutMode === 'phone'
-      ? Math.max(1, instance.layoutPhone?.minH ?? base.minH ?? 1)
-      : layoutMode === 'tablet'
-        ? Math.max(1, instance.layoutTablet?.minH ?? base.minH ?? 1)
-        : Math.max(1, metaLayout?.minH ?? base.minH ?? 1)
-  const toolbarW =
-    layoutMode === 'phone'
-      ? 1
-      : layoutMode === 'tablet'
-        ? (instance.layoutTablet?.w ?? base.w ?? 4)
-        : (base.w ?? 4)
-  const minToolbarW = Math.max(1, metaLayout?.minW ?? base.minW ?? 1)
-  const maxToolbarW = Math.min(GRID_COLS, metaLayout?.maxW ?? base.maxW ?? GRID_COLS)
+      ? FINE_COLS
+      : toFine(layoutMode === 'tablet' ? (instance.layoutTablet?.w ?? base.w) : base.w, 4)
 
   const changeHeight = (delta: number) => {
-    const h = Math.max(minToolbarH, toolbarH + delta)
+    const h = fromFine(Math.max(MIN_FINE, sizeH + delta))
     if (layoutMode === 'phone') updatePluginLayoutPhone(instance.instanceId, { h })
     else if (layoutMode === 'tablet') updatePluginLayoutTablet(instance.instanceId, { h })
     else updatePluginLayout(instance.instanceId, { ...instance.layout, h })
@@ -166,9 +236,23 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
 
   const changeWidth = (delta: number) => {
     if (layoutMode === 'phone') return
-    const w = Math.max(minToolbarW, Math.min(maxToolbarW, toolbarW + delta))
+    const w = fromFine(Math.max(MIN_FINE, Math.min(FINE_COLS, sizeW + delta)))
     if (layoutMode === 'tablet') updatePluginLayoutTablet(instance.instanceId, { w })
     else updatePluginLayout(instance.instanceId, { ...instance.layout, w })
+  }
+
+  const openPanelMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (panelOpen) {
+      setPanelOpen(false)
+      return
+    }
+    const r = e.currentTarget.getBoundingClientRect()
+    const width = 268
+    const left = Math.min(Math.max(8, r.right - width), window.innerWidth - width - 8)
+    const top = r.bottom + 6 + 330 > window.innerHeight ? Math.max(8, r.top - 336) : r.bottom + 6
+    setPanelPos({ top, left })
+    setCopyOpen(false)
+    setPanelOpen(true)
   }
 
   const otherDashboards = dashboards.filter((d) => d.id !== dash.id)
@@ -222,25 +306,10 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
   const { Widget } = registered.component
   const hasSettings = !!registered.component.Settings
 
-  // Compact control button style
-  const ctrlBtn = (active = true): React.CSSProperties => ({
-    padding: '2px 5px', background: 'none', border: 'none',
-    cursor: active ? 'pointer' : 'default',
-    color: active ? 'var(--text-muted)' : 'var(--border)',
-    fontSize: '13px', fontWeight: 700, lineHeight: 1,
-    display: 'flex', alignItems: 'center',
-  })
-
-  const ctrlBox: React.CSSProperties = {
-    display: 'flex', alignItems: 'center',
-    background: 'var(--surface)', borderRadius: '5px',
-    border: '1px solid var(--border)', overflow: 'hidden',
-  }
-
   return (
     <>
       <div
-        className="widget-panel h-full"
+        className={`widget-panel h-full${panelBg !== 'normal' ? ` sd-panel-bg-${panelBg}` : ''}`}
         style={{ position: 'relative', padding: `${pluginPadding}px` }}
         onMouseEnter={() => setHovering(true)}
         onMouseLeave={() => setHovering(false)}
@@ -269,104 +338,130 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
         )}
 
         {/* Controls — top right, only in edit mode on hover */}
-        {editMode && (hovering || layoutMode !== 'desktop') && (
+        {/* Bearbeiten: nur zwei kleine Knöpfe, damit sie auch auf winzige Kacheln passen.
+            Alles Weitere steckt im Menü „Größe & Darstellung“. */}
+        {editMode && (hovering || panelOpen || layoutMode !== 'desktop') && (
           <div
             style={{
               position: 'absolute',
               top: '5px',
-              left: '36px',
-              right: '14px',
+              right: '5px',
               zIndex: 100,
               display: 'flex',
               gap: '3px',
               alignItems: 'center',
-              flexWrap: 'wrap',
-              justifyContent: 'flex-end',
-              rowGap: '4px',
-              maxWidth: 'calc(100% - 50px)',
               pointerEvents: 'auto',
             }}
           >
-            {/* Zoom */}
-            <div style={ctrlBox}>
-              <button style={ctrlBtn(canZoomOut)} onClick={() => canZoomOut && setPluginZoom(pluginZoom - 0.1)}>
-                <ZoomOut size={10} />
-              </button>
-              <span style={{ fontSize: '10px', color: 'var(--text-muted)', minWidth: '26px', textAlign: 'center', fontWeight: 600 }}>
-                {Math.round(pluginZoom * 100)}%
-              </span>
-              <button style={ctrlBtn(canZoomIn)} onClick={() => canZoomIn && setPluginZoom(pluginZoom + 0.1)}>
-                <ZoomIn size={10} />
-              </button>
-            </div>
-
-            {/* Grid width (columns) — not on phone stack */}
-            {layoutMode !== 'phone' && (
-              <div style={ctrlBox} title="Breite (Spalten)">
-                <button style={ctrlBtn(toolbarW > minToolbarW)} onClick={() => changeWidth(-1)}>−</button>
-                <span style={{ fontSize: '10px', color: 'var(--text-muted)', lineHeight: 1 }}>↔</span>
-                <span style={{ fontSize: '10px', color: 'var(--text-muted)', minWidth: '16px', textAlign: 'center', fontWeight: 600 }}>{toolbarW}</span>
-                <button style={ctrlBtn(toolbarW < maxToolbarW)} onClick={() => changeWidth(1)}>+</button>
-              </div>
-            )}
-
-            {/* Inner padding (px) */}
-            <div style={ctrlBox} title="Innenabstand (px)">
-              <button style={ctrlBtn(pluginPadding > 0)} onClick={() => setPluginPadding(pluginPadding - 4)}>−</button>
-              <Box size={10} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-              <span style={{ fontSize: '10px', color: 'var(--text-muted)', minWidth: '16px', textAlign: 'center', fontWeight: 600 }}>{pluginPadding}</span>
-              <button style={ctrlBtn(pluginPadding < 48)} onClick={() => setPluginPadding(pluginPadding + 4)}>+</button>
-            </div>
-
-            {/* Height */}
-            <div style={ctrlBox} title="Höhe (Zeilen)">
-              <button style={ctrlBtn(toolbarH > minToolbarH)} onClick={() => changeHeight(-1)}>−</button>
-              <span style={{ fontSize: '10px', color: 'var(--text-muted)', lineHeight: 1 }}>↕</span>
-              <span style={{ fontSize: '10px', color: 'var(--text-muted)', minWidth: '16px', textAlign: 'center', fontWeight: 600 }}>{toolbarH}</span>
-              <button style={ctrlBtn()} onClick={() => changeHeight(1)}>+</button>
-            </div>
-
-            {/* Settings */}
-            {hasSettings && (
-              <button onClick={() => setConfigOpen(true)} style={{
-                background: 'var(--surface)', border: '1px solid var(--border)',
-                borderRadius: '5px', padding: '4px 5px', cursor: 'pointer',
-                color: 'var(--text-muted)', display: 'flex', alignItems: 'center',
-              }}>
-                <Settings size={11} />
-              </button>
-            )}
-
-            {/* Copy to other dashboard */}
-            {otherDashboards.length > 0 && (
-              <button
-                onClick={(e) => {
-                  if (copyOpen) { setCopyOpen(false); return }
-                  const r = e.currentTarget.getBoundingClientRect()
-                  setMenuPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) })
-                  setCopyOpen(true)
-                }}
-                title={locale === 'de' ? 'Auf anderes Dashboard kopieren' : 'Copy to another dashboard'}
-                style={{
-                  background: copyOpen ? 'var(--accent)' : 'var(--surface)',
-                  border: `1px solid ${copyOpen ? 'var(--accent)' : 'var(--border)'}`,
-                  borderRadius: '5px', padding: '4px 5px', cursor: 'pointer',
-                  color: copyOpen ? '#fff' : 'var(--text-muted)', display: 'flex', alignItems: 'center',
-                }}
-              >
-                <Copy size={11} />
-              </button>
-            )}
-
-            {/* Remove */}
-            <button onClick={() => removePlugin(instance.instanceId)} style={{
-              background: 'var(--surface)', border: '1px solid var(--border)',
-              borderRadius: '5px', padding: '4px 5px', cursor: 'pointer',
-              color: 'var(--text-muted)', display: 'flex', alignItems: 'center',
-            }}>
+            <button
+              onClick={openPanelMenu}
+              title={t(locale, 'tileAppearance')}
+              aria-label={t(locale, 'tileAppearance')}
+              aria-expanded={panelOpen}
+              style={iconBtn(panelOpen)}
+            >
+              <SlidersHorizontal size={11} />
+            </button>
+            <button
+              onClick={() => removePlugin(instance.instanceId)}
+              title={t(locale, 'removeWidget')}
+              aria-label={t(locale, 'removeWidget')}
+              style={iconBtn(false)}
+            >
               <X size={11} />
             </button>
           </div>
+        )}
+
+        {/* Menü „Größe & Darstellung“ (Portal: entkommt overflow:hidden der Kachel) */}
+        {editMode && panelOpen && panelPos && (
+          <Portal>
+            <div onClick={() => setPanelOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 4999 }} />
+            <div
+              role="dialog"
+              aria-label={t(locale, 'tileAppearance')}
+              style={{
+                position: 'fixed', top: panelPos.top, left: panelPos.left, zIndex: 5000, width: '268px',
+                background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px',
+                padding: '10px 12px', boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
+                display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px', color: 'var(--text)',
+              }}
+            >
+              <p style={menuTitle}>{t(locale, 'tileSize')}</p>
+              {layoutMode !== 'phone' && (
+                <Stepper
+                  label={t(locale, 'tileWidth')}
+                  value={`${sizeW} / ${FINE_COLS}`}
+                  canDec={sizeW > MIN_FINE}
+                  canInc={sizeW < FINE_COLS}
+                  onDec={() => changeWidth(-1)}
+                  onInc={() => changeWidth(1)}
+                />
+              )}
+              <Stepper
+                label={t(locale, 'tileHeight')}
+                value={String(sizeH)}
+                canDec={sizeH > MIN_FINE}
+                canInc
+                onDec={() => changeHeight(-1)}
+                onInc={() => changeHeight(1)}
+              />
+              <p style={{ ...menuTitle, marginTop: '4px' }}>{t(locale, 'tileAppearanceShort')}</p>
+              <Stepper
+                label={t(locale, 'tileContentSize')}
+                value={`${Math.round(pluginZoom * 100)} %`}
+                canDec={pluginZoom > ZOOM_MIN}
+                canInc={pluginZoom < ZOOM_MAX}
+                onDec={() => setPluginZoom(pluginZoom - ZOOM_STEP)}
+                onInc={() => setPluginZoom(pluginZoom + ZOOM_STEP)}
+              />
+              <Stepper
+                label={t(locale, 'tilePadding')}
+                value={`${pluginPadding} px`}
+                canDec={pluginPadding > 0}
+                canInc={pluginPadding < 48}
+                onDec={() => setPluginPadding(pluginPadding - 2)}
+                onInc={() => setPluginPadding(pluginPadding + 2)}
+              />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <span style={{ color: 'var(--text-muted)' }}>{t(locale, 'tileBackground')}</span>
+                <div style={{ display: 'flex', gap: '4px' }}>
+                  {([
+                    ['normal', t(locale, 'tileBgNormal')],
+                    ['clear', t(locale, 'tileBgClear')],
+                    ['none', t(locale, 'tileBgNone')],
+                  ] as const).map(([v, label]) => (
+                    <button key={v} onClick={() => setPanelBg(v)} style={segBtn(panelBg === v)} aria-pressed={panelBg === v}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: '8px', marginTop: '2px' }}>
+                <button onClick={resetAppearance} style={menuBtn} title={t(locale, 'tileReset')}>
+                  <RotateCcw size={11} /> {t(locale, 'tileReset')}
+                </button>
+                {hasSettings && (
+                  <button onClick={() => { setPanelOpen(false); setConfigOpen(true) }} style={menuBtn}>
+                    <Settings size={11} /> {t(locale, 'settings')}
+                  </button>
+                )}
+                {otherDashboards.length > 0 && (
+                  <button
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect()
+                      setMenuPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) })
+                      setPanelOpen(false)
+                      setCopyOpen(true)
+                    }}
+                    style={menuBtn}
+                  >
+                    <Copy size={11} /> {t(locale, 'tileCopy')}
+                  </button>
+                )}
+              </div>
+            </div>
+          </Portal>
         )}
 
         {/* Copy-to-dashboard dropdown (Portal: escapes the panel's overflow:hidden) */}
