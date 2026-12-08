@@ -3,7 +3,7 @@
   "repository": "s3lfcod3r/selfdashboard",
   "ref": "main",
   "basePath": "plugins-pack",
-  "generatedAt": "2026-12-08T14:05:33.029Z",
+  "generatedAt": "2026-12-08T15:38:37.373Z",
   "plugins": [
     {
       "id": "adguard",
@@ -119,8 +119,8 @@
     {
       "id": "clock",
       "name": "Clock & Date",
-      "description": "Displays the current time and date with timezone support.",
-      "version": "1.2.1",
+      "description": "Displays the current time and date with timezone support. Styles: classic, info, header band, analog.",
+      "version": "1.3.0",
       "author": "SelfDashboard",
       "category": "utility",
       "icon": "🕐",
@@ -946,7 +946,7 @@
       "id": "selfmailer-calendar",
       "name": "SelfMailer Kalender",
       "description": "Kommende Termine aus SelfMailer anzeigen UND neue Termine anlegen — direkt in SelfMailer, mit automatischem Push in den gewählten Google-Kalender. Quelle: SelfMailer-Server (Basis-URL + Token), kein eigener Kalender-Speicher.",
-      "version": "1.10.4",
+      "version": "1.11.0",
       "author": "SelfDashboard",
       "category": "productivity",
       "icon": "📅",
@@ -1217,7 +1217,7 @@
       "id": "weather",
       "name": "Weather",
       "description": "Stadt oder PLZ — aktuelles Wetter mit 3-Stunden-Verlauf (0, 3, 6 … 21, 24) und optional 7-Tage-Vorschau. Open-Meteo, kein API-Key. API: /api/plugins/weather/resolve.",
-      "version": "1.12.1",
+      "version": "1.13.0",
       "author": "SelfDashboard",
       "category": "utility",
       "icon": "🌤️",
