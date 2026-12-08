@@ -3,7 +3,7 @@
   "repository": "s3lfcod3r/selfdashboard",
   "ref": "main",
   "basePath": "plugins-pack",
-  "generatedAt": "2026-12-08T15:38:37.373Z",
+  "generatedAt": "2026-12-08T15:49:20.782Z",
   "plugins": [
     {
       "id": "adguard",
@@ -92,7 +92,7 @@
       "id": "bookmarks",
       "name": "App Bookmarks",
       "description": "Quick links with groups, custom icons, drag & drop, responsive grid or horizontal row. Auto-fetches the site favicon when no custom icon is set.",
-      "version": "1.8.0",
+      "version": "1.8.1",
       "author": "SelfDashboard",
       "category": "utility",
       "icon": "🔖",
