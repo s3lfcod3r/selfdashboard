@@ -3,7 +3,7 @@
   "repository": "s3lfcod3r/selfdashboard",
   "ref": "main",
   "basePath": "plugins-pack",
-  "generatedAt": "2026-12-06T12:11:55.050Z",
+  "generatedAt": "2026-12-08T13:50:30.678Z",
   "plugins": [
     {
       "id": "adguard",
@@ -92,7 +92,7 @@
       "id": "bookmarks",
       "name": "App Bookmarks",
       "description": "Quick links with groups, custom icons, drag & drop, responsive grid or horizontal row. Auto-fetches the site favicon when no custom icon is set.",
-      "version": "1.7.4",
+      "version": "1.8.0",
       "author": "SelfDashboard",
       "category": "utility",
       "icon": "🔖",
@@ -251,7 +251,7 @@
       "id": "fritzbox",
       "name": "Fritzbox Internet Verlauf",
       "description": "WAN-Durchsatz-Verlauf per TR-064. Sprache und Y-Achsen-Maximum in den Einstellungen, sonst wie Dashboard bzw. automatisch aus den Messwerten. API: /api/plugins/fritzbox.",
-      "version": "2.5.10",
+      "version": "2.6.0",
       "author": "SelfDashboard",
       "category": "network",
       "icon": "📈",
@@ -993,17 +993,15 @@
     {
       "id": "selfstream-emby",
       "name": "Selfstream · Emby · Jellyfin",
-      "description": "Aktive Streams von Selfstream, Emby und Jellyfin in einer gemischten Liste — Quellen-Icon pro Zeile, Widget-Titel anpassbar. Alle Quellen optional.",
-      "version": "1.4.2",
+      "description": "Aktive Streams von Selfstream, Emby und Jellyfin in einer gemischten Liste — passt sich der Kachelgröße an (eine Zeile, Karte mit Titel und Fortschritt, Details). Alle Quellen optional.",
+      "version": "1.5.0",
       "author": "SelfDashboard",
       "category": "media",
       "icon": "📺",
       "iconUrl": "https://raw.githubusercontent.com/s3lfcod3r/selfdashboard/main/plugins-pack/selfstream-emby/icon.png",
       "defaultLayout": {
         "w": 4,
-        "h": 3,
-        "minW": 2,
-        "minH": 2
+        "h": 3
       },
       "readCache": {
         "methods": [
