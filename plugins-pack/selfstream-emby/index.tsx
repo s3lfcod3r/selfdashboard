@@ -15,6 +15,12 @@ type StreamRow = {
   duration: string
   paused?: boolean
   isCatchup?: boolean
+  /** Zweite Zeile: Folge/Jahr bzw. Sender. */
+  subtitle?: string
+  /** Gerät · App · Wiedergabeart (nur große Ansicht). */
+  detail?: string
+  /** Fortschritt 0…1, falls die Laufzeit bekannt ist. */
+  progress?: number
 }
 
 type SelfstreamSession = {
@@ -30,12 +36,15 @@ type EmbySession = {
   UserName?: string
   DeviceName?: string
   Client?: string
-  PlayState?: { IsPaused?: boolean; PositionTicks?: number }
+  PlayState?: { IsPaused?: boolean; PositionTicks?: number; PlayMethod?: string }
   NowPlayingItem?: {
     Name?: string
     SeriesName?: string
     Type?: string
     RunTimeTicks?: number
+    IndexNumber?: number
+    ParentIndexNumber?: number
+    ProductionYear?: number
   }
 }
 
@@ -93,6 +102,49 @@ function embyLineTitle(s: EmbySession, de: boolean): string {
   const name = str(item.Name)
   if (series && name) return `${series} — ${name}`
   return name || series || str(item.Type) || (de ? 'Wiedergabe' : 'Playback')
+}
+
+/** Titel + zweite Zeile für die Karten-Ansicht (Serie groß, Folge darunter). */
+function embyParts(s: EmbySession, de: boolean): { title: string; subtitle: string } {
+  const item = s.NowPlayingItem
+  if (!item) return { title: '—', subtitle: '' }
+  const series = str(item.SeriesName)
+  const name = str(item.Name)
+  if (series) {
+    const season = num(item.ParentIndexNumber)
+    const episode = num(item.IndexNumber)
+    const code = season > 0 && episode > 0 ? `S${season}E${String(episode).padStart(2, '0')}` : episode > 0 ? `E${episode}` : ''
+    return { title: series, subtitle: [code, name].filter(Boolean).join(' · ') }
+  }
+  const year = num(item.ProductionYear)
+  return {
+    title: name || str(item.Type) || (de ? 'Wiedergabe' : 'Playback'),
+    subtitle: year > 0 ? String(year) : '',
+  }
+}
+
+function playMethodLabel(m: string, de: boolean): string {
+  if (m === 'Transcode') return de ? 'Transkodiert' : 'Transcoding'
+  if (m === 'DirectStream') return de ? 'Direkt-Stream' : 'Direct stream'
+  if (m === 'DirectPlay') return de ? 'Direkt' : 'Direct play'
+  return ''
+}
+
+/** Misst die Kachel, um die passende Ansicht zu wählen (Callback-Ref: funktioniert auch nach Ladezustand). */
+function useBoxSize(): [(el: HTMLDivElement | null) => void, { w: number; h: number }] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      const w = Math.floor(el.clientWidth)
+      const h = Math.floor(el.clientHeight)
+      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [el])
+  return [setEl, size]
 }
 
 function selfstreamErrorText(code: string, de: boolean): string {
@@ -157,13 +209,13 @@ function activeEmbySessions(sessions: EmbySession[]): EmbySession[] {
   return sessions.filter((s) => s.NowPlayingItem && (s.NowPlayingItem.Name || s.NowPlayingItem.SeriesName))
 }
 
-function SourceIcon({ source }: { source: Source }) {
+function SourceIcon({ source, size = 14 }: { source: Source; size?: number }) {
   return (
     <img
       src={SOURCE_ICON[source]}
       alt=""
-      width={14}
-      height={14}
+      width={size}
+      height={size}
       style={{ flexShrink: 0, objectFit: 'contain', borderRadius: 2 }}
     />
   )
@@ -211,11 +263,15 @@ function Widget({ config }: PluginWidgetProps) {
         if (error) nextErrors.push(`Selfstream: ${selfstreamErrorText(error, de)}`)
         for (const s of sessions) {
           const user = str(s.user) || (de ? 'Nutzer' : 'User')
+          const showTitle = str(s.title)
+          const channel = str(s.channel)
           merged.push({
             id: `ss-${user}-${selfstreamLineTitle(s)}`,
             source: 'selfstream',
             user,
-            title: selfstreamLineTitle(s),
+            title: showTitle || channel || '—',
+            subtitle: showTitle && channel && showTitle !== channel ? channel : '',
+            detail: s.isCatchup === true ? (de ? 'Zeitversetzt' : 'Catch-up') : 'Live',
             duration: formatSec(num(s.durationSec)),
             isCatchup: s.isCatchup === true,
           })
@@ -240,11 +296,17 @@ function Widget({ config }: PluginWidgetProps) {
           const run = num(s.NowPlayingItem?.RunTimeTicks)
           const duration =
             run > 0 ? `${formatTicks(pos)} / ${formatTicks(run)}` : formatTicks(pos)
+          const parts = embyParts(s, de)
           merged.push({
             id: `${srv.source}-${s.Id ?? user}-${embyLineTitle(s, de)}`,
             source: srv.source,
             user,
-            title: embyLineTitle(s, de),
+            title: parts.title,
+            subtitle: parts.subtitle,
+            detail: [str(s.DeviceName), str(s.Client), playMethodLabel(str(s.PlayState?.PlayMethod), de)]
+              .filter(Boolean)
+              .join(' · '),
+            progress: run > 0 ? pos / run : undefined,
             duration,
             paused: s.PlayState?.IsPaused === true,
           })
@@ -266,6 +328,8 @@ function Widget({ config }: PluginWidgetProps) {
     const t = setInterval(() => void refresh(), refreshMs)
     return () => clearInterval(t)
   }, [refresh, refreshMs, active])
+
+  const [shellRef, box] = useBoxSize()
 
   const shell: CSSProperties = {
     height: '100%',
@@ -310,8 +374,27 @@ function Widget({ config }: PluginWidgetProps) {
     )
   }
 
+  // Ansicht nach Kachelgröße: eine Zeile pro Stream, oder Karte mit Titel, Fortschritt und Details.
+  const headerH = widgetTitle ? 18 : 0
+  const rowCount = Math.max(1, rows.length)
+  // Sehr flache Kachel: weniger Innenrand, damit zwei Zeilen ohne Scrollen passen.
+  const tight = box.h > 0 && box.h < 100
+  const padV = tight ? 8 : 18
+  const perRowH = box.h > 0 ? (box.h - padV - headerH - (rowCount - 1) * 8) / rowCount : 999
+  // Höhe einer Karte ≈ Zeilen × Schrift + feste Abstände (Kopf, Titel, Folge, Fortschritt, [Details]).
+  const mode: 'line' | 'card' | 'detail' =
+    box.w > 0 && (box.w < 200 || perRowH < 70) ? 'line' : perRowH >= 86 && box.w >= 260 ? 'detail' : 'card'
+  const titleLines = mode === 'detail' && perRowH >= 140 ? 2 : 1
+  const fitPx =
+    mode === 'line'
+      ? perRowH / 1.9
+      : mode === 'card'
+        ? (perRowH - 28) / 3.85
+        : (perRowH - 32) / (4.9 + (titleLines - 1) * 1.37)
+  const basePx = box.w > 0 ? Math.max(11, Math.min(16, box.w / 26, fitPx)) : 12
+
   return (
-    <div style={shell}>
+    <div ref={shellRef} style={tight ? { ...shell, padding: '4px 8px', gap: 4 } : shell}>
       {widgetTitle ? (
         <p
           style={{
@@ -328,89 +411,162 @@ function Widget({ config }: PluginWidgetProps) {
       ) : null}
 
       {rows.length === 0 ? (
-        <p style={{ fontSize: 'clamp(11px, 3cqmin, 13px)', color: 'var(--text-muted)', margin: 0 }}>
+        <p style={{ fontSize: Math.max(11, Math.min(14, basePx)), color: 'var(--text-muted)', margin: 0 }}>
           {de ? 'Keine aktive Wiedergabe.' : 'Nothing playing.'}
         </p>
       ) : (
-        <ul style={{ listStyle: 'none', margin: 0, padding: 0, width: '100%', minWidth: 0 }}>
+        <ul
+          style={{
+            listStyle: 'none',
+            margin: 0,
+            padding: 0,
+            width: '100%',
+            minWidth: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: mode === 'line' ? 4 : 8,
+            flex: mode === 'line' ? undefined : 1,
+            justifyContent: mode === 'line' ? undefined : 'space-evenly',
+          }}
+        >
           {rows.map((row, idx) => {
             const playIcon = row.paused ? '⏸' : row.isCatchup ? '⏪' : '▶'
             const playColor = row.paused ? '#f59e0b' : row.isCatchup ? '#a78bfa' : 'var(--accent)'
+            const tooltip = [row.user, row.title, row.subtitle, row.duration, row.detail].filter(Boolean).join(' · ')
+            const last = idx === rows.length - 1
+            const head = (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, lineHeight: 1.3 }}>
+                <SourceIcon source={row.source} size={Math.round(basePx * 1.15)} />
+                <span aria-hidden style={{ fontSize: '0.75em', color: playColor, flexShrink: 0, width: '1em', textAlign: 'center' }}>
+                  {playIcon}
+                </span>
+                <span
+                  style={{
+                    fontWeight: 700,
+                    color: 'var(--text)',
+                    flexShrink: mode === 'line' ? 0 : 1,
+                    maxWidth: mode === 'line' ? '30%' : undefined,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {row.user}
+                </span>
+                {mode === 'line' ? (
+                  <>
+                    <span style={{ color: 'var(--text-muted)', flexShrink: 0, opacity: 0.85 }}>:</span>
+                    <span
+                      style={{
+                        flex: '1 1 auto',
+                        minWidth: 0,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        color: 'var(--text)',
+                        fontWeight: 500,
+                      }}
+                    >
+                      {row.subtitle ? `${row.title} · ${row.subtitle}` : row.title}
+                    </span>
+                  </>
+                ) : (
+                  <span style={{ flex: 1 }} />
+                )}
+                <span
+                  style={{
+                    fontVariantNumeric: 'tabular-nums',
+                    color: 'var(--text-muted)',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                    fontSize: mode === 'line' ? undefined : '0.9em',
+                  }}
+                >
+                  {row.duration}
+                </span>
+              </div>
+            )
             return (
               <li
                 key={row.id}
-                title={`${row.user}: ${row.title} · ${row.duration}`}
+                title={tooltip}
                 style={{
                   listStyle: 'none',
-                  padding: idx < rows.length - 1 ? '0 0 10px 0' : 0,
                   margin: 0,
-                  borderBottom: idx < rows.length - 1 ? '1px solid var(--border)' : 'none',
                   minWidth: 0,
+                  fontSize: basePx,
+                  paddingBottom: last ? 0 : mode === 'line' ? 4 : 8,
+                  borderBottom: last ? 'none' : '1px solid var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: mode === 'line' ? 0 : 4,
                 }}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    width: '100%',
-                    minWidth: 0,
-                    fontSize: 'clamp(10px, 2.8cqmin, 12px)',
-                    lineHeight: 1.35,
-                  }}
-                >
-                  <SourceIcon source={row.source} />
-                  <span
-                    aria-hidden
-                    style={{
-                      fontSize: '0.75em',
-                      color: playColor,
-                      flexShrink: 0,
-                      width: '1em',
-                      textAlign: 'center',
-                    }}
-                  >
-                    {playIcon}
-                  </span>
-                  <span
-                    style={{
-                      fontWeight: 700,
-                      color: 'var(--text)',
-                      flexShrink: 0,
-                      maxWidth: '34%',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {row.user}
-                  </span>
-                  <span style={{ color: 'var(--text-muted)', flexShrink: 0, opacity: 0.85 }}>:</span>
-                  <span
-                    style={{
-                      flex: '1 1 auto',
-                      minWidth: 0,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      color: 'var(--text)',
-                      fontWeight: 500,
-                    }}
-                  >
-                    {row.title}
-                  </span>
-                  <span style={{ color: 'var(--text-muted)', flexShrink: 0, opacity: 0.85 }}>:</span>
-                  <span
-                    style={{
-                      fontVariantNumeric: 'tabular-nums',
-                      color: 'var(--text-muted)',
-                      whiteSpace: 'nowrap',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {row.duration}
-                  </span>
-                </div>
+                {head}
+                {mode !== 'line' ? (
+                  <>
+                    <div
+                      style={{
+                        color: 'var(--text)',
+                        fontWeight: 600,
+                        fontSize: '1.05em',
+                        lineHeight: 1.3,
+                        minWidth: 0,
+                        overflow: 'hidden',
+                        display: '-webkit-box',
+                        WebkitLineClamp: titleLines,
+                        WebkitBoxOrient: 'vertical',
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      {row.title}
+                    </div>
+                    {row.subtitle ? (
+                      <div
+                        style={{
+                          color: 'var(--text-muted)',
+                          fontSize: '0.88em',
+                          lineHeight: 1.3,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {row.subtitle}
+                      </div>
+                    ) : null}
+                    {row.progress != null ? (
+                      <div
+                        aria-hidden
+                        style={{ height: 4, borderRadius: 3, background: 'var(--border)', overflow: 'hidden', marginTop: 2 }}
+                      >
+                        <div
+                          style={{
+                            width: `${Math.round(Math.min(1, Math.max(0, row.progress)) * 100)}%`,
+                            height: '100%',
+                            borderRadius: 3,
+                            background: playColor,
+                          }}
+                        />
+                      </div>
+                    ) : null}
+                    {mode === 'detail' && row.detail ? (
+                      <div
+                        style={{
+                          color: 'var(--text-muted)',
+                          fontSize: '0.8em',
+                          lineHeight: 1.3,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {row.detail}
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
               </li>
             )
           })}
@@ -553,13 +709,13 @@ export const meta: PluginMeta = {
   id: 'selfstream-emby',
   name: 'Selfstream · Emby · Jellyfin',
   description:
-    'Selfstream, Emby und Jellyfin in einer Liste — Quellen-Icon pro Zeile, Widget-Titel anpassbar. Alle Quellen optional.',
-  version: '1.4.1',
+    'Selfstream, Emby und Jellyfin in einer Liste — passt sich der Kachelgröße an (eine Zeile, Karte mit Titel und Fortschritt, Details). Alle Quellen optional.',
+  version: '1.5.0',
   author: 'SelfDashboard',
   category: 'media',
   icon: '📺',
   iconUrl: '/api/plugins/custom-assets/selfstream-emby/icon.png',
-  defaultLayout: { w: 4, h: 3, minW: 2, minH: 2 },
+  defaultLayout: { w: 4, h: 3 },
   configSchema: [
     { key: 'title', label: 'Widget-Titel', type: 'text', defaultValue: 'Selfstream-Emby' },
     { key: 'selfstreamUrl', label: 'Selfstream URL', type: 'text', defaultValue: '' },

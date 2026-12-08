@@ -1,8 +1,8 @@
 {
   "id": "selfstream-emby",
   "name": "Selfstream · Emby · Jellyfin",
-  "description": "Aktive Streams von Selfstream, Emby und Jellyfin in einer gemischten Liste — Quellen-Icon pro Zeile, Widget-Titel anpassbar. Alle Quellen optional.",
-  "version": "1.4.2",
+  "description": "Aktive Streams von Selfstream, Emby und Jellyfin in einer gemischten Liste — passt sich der Kachelgröße an (eine Zeile, Karte mit Titel und Fortschritt, Details). Alle Quellen optional.",
+  "version": "1.5.0",
   "author": "SelfDashboard",
   "category": "media",
   "icon": "📺",
@@ -10,9 +10,7 @@
   "hasServer": true,
   "defaultLayout": {
     "w": 4,
-    "h": 3,
-    "minW": 2,
-    "minH": 2
+    "h": 3
   },
   "readCache": {
     "methods": [

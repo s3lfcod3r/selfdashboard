@@ -246,11 +246,24 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
       setPanelOpen(false)
       return
     }
-    const r = e.currentTarget.getBoundingClientRect()
+    // Menü NEBEN die Kachel setzen (rechts, sonst links, sonst darunter/darüber),
+    // damit man beim Einstellen sieht, wie sich die Kachel verändert.
+    const btn = e.currentTarget.getBoundingClientRect()
+    const tile = e.currentTarget.closest('.widget-panel')?.getBoundingClientRect() ?? btn
     const width = 268
-    const left = Math.min(Math.max(8, r.right - width), window.innerWidth - width - 8)
-    const top = r.bottom + 6 + 330 > window.innerHeight ? Math.max(8, r.top - 336) : r.bottom + 6
-    setPanelPos({ top, left })
+    const height = 340
+    const gap = 10
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const clampTop = (t: number) => Math.min(Math.max(8, t), Math.max(8, vh - height - 8))
+    const clampLeft = (l: number) => Math.min(Math.max(8, l), Math.max(8, vw - width - 8))
+    let pos: { top: number; left: number }
+    if (vw - tile.right >= width + gap + 8) pos = { left: tile.right + gap, top: clampTop(tile.top) }
+    else if (tile.left >= width + gap + 8) pos = { left: tile.left - width - gap, top: clampTop(tile.top) }
+    else if (vh - tile.bottom >= height + gap + 8) pos = { left: clampLeft(tile.left), top: tile.bottom + gap }
+    else if (tile.top >= height + gap + 8) pos = { left: clampLeft(tile.left), top: tile.top - height - gap }
+    else pos = { left: clampLeft(btn.right - width), top: clampTop(btn.bottom + 6) }
+    setPanelPos(pos)
     setCopyOpen(false)
     setPanelOpen(true)
   }
