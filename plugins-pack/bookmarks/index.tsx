@@ -10,7 +10,7 @@ export const meta: PluginMeta = {
   id: 'bookmarks',
   name: 'App Bookmarks',
   description: 'Quick links with groups, custom icons, drag & drop, responsive grid or horizontal row.',
-  version: '1.8.0',
+  version: '1.8.1',
   author: 'SelfDashboard',
   category: 'utility',
   icon: '🔖',
@@ -173,14 +173,20 @@ const TEXT_TILE_RATIO = 3.4
 const ICON_ONLY_BELOW = 22
 const MAX_TEXT_TILE_H = 56
 const MAX_ICON_TILE = 72
+/** Abstand zwischen den Links im Einpassen-Modus (px, vor Kachel-/Dashboard-Zoom). */
+const DEFAULT_LINK_GAP = 3
+function clampGap(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(String(v ?? '').replace(',', '.'))
+  if (v === undefined || v === null || v === '' || !Number.isFinite(n)) return DEFAULT_LINK_GAP
+  return Math.min(16, Math.max(0, Math.round(n)))
+}
 
-function computeFit(width: number, height: number, groupCounts: number[]): FitLayout | null {
+function computeFit(width: number, height: number, groupCounts: number[], gap: number): FitLayout | null {
   const counts = groupCounts.filter((n) => n > 0)
   if (width <= 0 || height <= 0 || counts.length === 0) return null
   const maxN = Math.max(...counts)
   const headers = counts.length > 1 ? counts.length * FIT_HEADER_H : 0
   const groupGaps = (counts.length - 1) * FIT_GROUP_GAP
-  const gap = height < 160 || width < 220 ? 4 : 6
 
   const evaluate = (cols: number) => {
     const rows = counts.map((n) => Math.ceil(n / cols))
@@ -251,7 +257,7 @@ function Widget({ config }: PluginWidgetProps) {
 
   // „Einpassen“: Raster ohne feste Kachelgröße füllt die Kachel und passt jede Größe an.
   const fit =
-    layout === 'grid' && !tileFixed ? computeFit(box.w, box.h, visibleGroups.map((g) => g.apps.length)) : null
+    layout === 'grid' && !tileFixed ? computeFit(box.w, box.h, visibleGroups.map((g) => g.apps.length), clampGap(config.linkGap)) : null
 
   const gridTemplateColumns =
     layout === 'grid'
@@ -582,6 +588,30 @@ function Settings({ config, onChange }: PluginSettingsProps) {
               : 'Fixed width: grid columns do not stretch; horizontal row uses equal tile width.'}
           </label>
         </div>
+      </div>
+
+      <div style={{ paddingTop: '14px', borderTop: '1px solid var(--border)', opacity: layout === 'grid' && !tileFixed ? 1 : 0.55 }}>
+        <p style={{ fontSize: '11px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', margin: '0 0 8px' }}>
+          {de ? 'Abstand zwischen den Links' : 'Gap between links'}
+        </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <input
+            type="range"
+            min={0}
+            max={16}
+            step={1}
+            value={clampGap(config.linkGap)}
+            disabled={!(layout === 'grid' && !tileFixed)}
+            onChange={(e) => onChange('linkGap', clampGap(e.target.value))}
+            style={{ flex: 1, accentColor: 'var(--accent)' }}
+          />
+          <span style={{ fontSize: '12px', color: 'var(--text)', minWidth: '44px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{clampGap(config.linkGap)} px</span>
+        </div>
+        <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: '6px 0 0', lineHeight: 1.4 }}>
+          {de
+            ? 'Gilt für das Raster, das sich der Kachel anpasst (nicht bei fester Breite). Der Kachel-Zoom vergrößert den Abstand mit.'
+            : 'Applies to the grid that fits the tile (not with fixed width). Tile zoom scales the gap too.'}
+        </p>
       </div>
 
       {groups.map((group) => (
