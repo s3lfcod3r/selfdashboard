@@ -200,6 +200,8 @@ export function N64Frame(props: {
   configured: boolean
   hasData: boolean
   right?: ReactNode
+  /** Feste Fußzeile unter dem scrollbaren Inhalt. */
+  footer?: ReactNode
   children: ReactNode
 }) {
   const { t } = useN64()
@@ -243,6 +245,7 @@ export function N64Frame(props: {
           {props.children}
         </div>
       )}
+      {props.hasData ? props.footer : null}
     </div>
   )
 }

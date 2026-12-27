@@ -3,7 +3,7 @@
   "repository": "s3lfcod3r/selfdashboard",
   "ref": "main",
   "basePath": "plugins-pack",
-  "generatedAt": "2026-12-08T16:29:19.328Z",
+  "generatedAt": "2026-12-27T17:06:46.612Z",
   "plugins": [
     {
       "id": "adguard",
@@ -573,8 +573,8 @@
     {
       "id": "node64-dns",
       "name": "Node64 DNS-Filter",
-      "description": "DNS64 aus Node64 (ipv64.net): Anfragen, Sperrquote, Verlauf, meistgesperrte Adressen, aktivste Geräte; Filter auf Knopfdruck 10 Minuten pausieren. Ersatz für das AdGuard-Widget. API: /api/plugins/node64-dns.",
-      "version": "1.1.1",
+      "description": "DNS64 aus Node64 (ipv64.net): Anfragen, Sperrquote, Verlauf, meistgesperrte Adressen, aktivste Geräte; Filter für 10 Minuten oder bis zum Wiedereinschalten pausieren. Ersatz für das AdGuard-Widget. API: /api/plugins/node64-dns.",
+      "version": "1.2.0",
       "author": "SelfDashboard",
       "category": "network",
       "icon": "🛡️",

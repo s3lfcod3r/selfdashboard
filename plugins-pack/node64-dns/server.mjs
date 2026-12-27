@@ -498,6 +498,7 @@ async function handleNode64(pluginId, req, work2) {
 // plugins-pack/node64-dns/server.ts
 var dynamic = "force-dynamic";
 var RANGES = ["1h", "24h", "7d"];
+var PAUSE_MINUTES = [10, 0];
 function sumTimeline(tl) {
   return tl.reduce((a, b) => ({ total: a.total + b.total, blocked: a.blocked + b.blocked }), { total: 0, blocked: 0 });
 }
@@ -506,8 +507,11 @@ async function action(conn, body, signal) {
   if (!admin) throw new Node64Error("forbidden", 403);
   if (!/^node64_[A-Za-z0-9_-]{8,}$/.test(admin)) throw new Node64Error("invalid_key", 400);
   const adminConn = { base: conn.base, key: admin };
-  if (body.action === "pause") await n64Post(adminConn, "/dns64/pause", signal, { minutes: 10 });
-  else if (body.action === "resume") await n64Post(adminConn, "/dns64/resume", signal, {});
+  if (body.action === "pause") {
+    const minutes = body.minutes ?? 10;
+    if (!PAUSE_MINUTES.includes(minutes)) throw new Node64Error("invalid_action", 400);
+    await n64Post(adminConn, "/dns64/pause", signal, { minutes });
+  } else if (body.action === "resume") await n64Post(adminConn, "/dns64/resume", signal, {});
   else throw new Node64Error("invalid_action", 400);
   return { ok: true };
 }

@@ -15,6 +15,12 @@ This file summarizes **notable plugin and API behaviour** that may not fit in th
 | **Weather 1.13.0** | Three new layouts that fit any tile size: *List* (days with temperature range bars), *Curve* (24-hour temperature curve with rain bars + day boxes), *Combo* (curve + day list). Head shows today’s high/low. Old layouts unchanged. |
 | **SelfMailer Calendar 1.11.0** | New setting **Style** for the calendar view (▦): *Classic* (default), *Month + list* (upcoming events below the month), *Bars* (coloured event bars with titles when there is room + legend), *Week* (current week, page with ‹ ›), *Next* (only the next event, for very small tiles). |
 
+### Plugins (2026-12) — pause the Node64 DNS filter
+
+| Topic | Change |
+|--------|--------|
+| **Node64 DNS-Filter 1.2.0** | The **Pause** button opens a small window as in Node64: *10 minutes* or *until turned back on*. It is now always visible (also when the tile title is hidden) and shows a hint when the admin key is missing. Pausing still needs a Node64 **admin** key in the tile settings. |
+
 ### Core app 2.3.2 (2026-12) — confirmation before deleting
 
 | Topic | Change |
@@ -188,6 +194,12 @@ After **Update all**: **Ctrl+F5**. Existing plaintext passwords are migrated aut
 | **Uhr & Datum 1.3.0** | Neue Einstellung **Ansicht**: *Klassisch* (wie bisher, Standard), *Info* (große Uhr, KW, Sonnenauf-/-untergang, heutige Termine), *Kopfband* (flache Leiste mit Wetter jetzt), *Analog* (Zifferblatt + digital). Wetter/Sonnenzeiten vom Ort des Wetter-Plugins (oder eigener Ort), heutige Termine aus dem SelfMailer-Kalender-Plugin auf demselben Dashboard. Alle Ansichten passen sich der Kachelgröße an. Quelle `plugins-pack/clock/index.tsx` neu. |
 | **Wetter 1.13.0** | Drei neue Layouts, die in jede Kachelgröße passen: *Liste* (Tage mit Temperaturbalken), *Kurve* (24-Stunden-Kurve mit Regenbalken + Tageskästen), *Kombi* (Kurve + Tagesliste). Kopf zeigt Hoch/Tief von heute. Alte Layouts unverändert. |
 | **SelfMailer Kalender 1.11.0** | Neue Einstellung **Ansicht** für die Kalenderansicht (▦): *Klassisch* (Standard), *Monat + Liste* (nächste Termine unter dem Monat), *Striche* (farbige Termin-Striche, mit Titel wenn Platz ist, + Legende), *Woche* (aktuelle Woche, blättern mit ‹ ›), *Nächster* (nur der nächste Termin, für ganz kleine Kacheln). |
+
+### Plugins (2026-12) — Node64-DNS-Filter pausieren
+
+| Thema | Änderung |
+|--------|--------|
+| **Node64 DNS-Filter 1.2.0** | Der Knopf **Pausieren** öffnet ein kleines Fenster wie in Node64: *10 Minuten* oder *Bis zum Wiedereinschalten*. Er ist jetzt immer sichtbar (auch bei ausgeblendetem Kacheltitel) und zeigt einen Hinweis, wenn der Admin-Schlüssel fehlt. Zum Pausieren ist weiterhin ein Node64-**Admin**-Schlüssel in den Kachel-Einstellungen nötig. |
 
 ### Kern-App 2.3.2 (2026-12) — Rückfrage vor dem Löschen
 

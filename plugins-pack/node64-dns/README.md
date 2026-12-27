@@ -1,8 +1,8 @@
 # Node64 DNS-Filter
 
-🇩🇪 DNS64 aus Node64 (ipv64.net): Anfragen, Sperrquote, Verlauf, meistgesperrte Adressen, aktivste Geräte; Filter auf Knopfdruck 10 Minuten pausieren. Ersatz für das AdGuard-Widget.
+🇩🇪 DNS64 aus Node64 (ipv64.net): Anfragen, Sperrquote, Verlauf, meistgesperrte Adressen, aktivste Geräte; Filter für 10 Minuten oder bis zum Wiedereinschalten pausieren. Ersatz für das AdGuard-Widget.
 
-🇬🇧 DNS64 from Node64 (ipv64.net): queries, block rate, history, most blocked domains, most active devices; pause the filter for 10 minutes.
+🇬🇧 DNS64 from Node64 (ipv64.net): queries, block rate, history, most blocked domains, most active devices; pause the filter for 10 minutes or until turned back on.
 
 ## Einrichtung / Setup
 

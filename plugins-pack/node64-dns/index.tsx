@@ -8,7 +8,6 @@ import {
   N64Bars,
   N64BaseSettings,
   N64Check,
-  N64Dot,
   N64Frame,
   N64Input,
   N64Note,
@@ -16,62 +15,41 @@ import {
   N64Select,
   N64Stat,
   N64StatRow,
-  errorText,
   fmtInt,
-  fmtTime,
-  n64Conn,
   n64Count,
   n64Str,
-  postN64,
   useN64,
   useN64Data,
 } from '../_shared/node64-ui'
+import { PauseControl } from './PauseControl'
 import type { DnsPayload } from './server'
 
 const ID = 'node64-dns'
-const VERSION = '1.1.0'
+const VERSION = '1.2.0'
 
 function Widget({ config }: PluginWidgetProps) {
   const { t, locale } = useN64()
   const range = ['1h', '24h', '7d'].includes(n64Str(config.range)) ? n64Str(config.range) : '24h'
   const { ref, data, error, loading, configured, reload } = useN64Data<DnsPayload>(ID, config, { range })
-  const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
-  const adminKey = n64Str(config.adminKey)
   const showChart = config.showChart !== false
   const showTop = config.showTop !== false
   const showDevices = config.showDevices === true
   const listCount = n64Count(config.listCount, 3)
 
-  async function toggle() {
-    if (!data) return
-    if (!adminKey) {
-      setActionError(t('needs_admin_key'))
-      return
-    }
-    setBusy(true)
-    setActionError('')
-    const res = await postN64<{ ok?: boolean }>(ID, {
-      ...n64Conn(config),
-      adminKey,
-      action: data.paused ? 'resume' : 'pause',
-    })
-    setBusy(false)
-    if (res.error) setActionError(`${t('action_failed')} ${errorText(res.error, t)}`)
-    else void reload()
-  }
-
   const rate = data && data.total > 0 ? (data.blocked / data.total) * 100 : 0
   const rangeLabel = t(range === '1h' ? 'last_hour' : range === '7d' ? 'last_7d' : 'last_24h')
-  const btn = {
-    border: '1px solid var(--border)',
-    background: 'var(--surface)',
-    color: 'var(--text)',
-    borderRadius: 6,
-    padding: '2px 8px',
-    fontSize: 11,
-    cursor: busy ? 'wait' : 'pointer',
-  } as const
+  const showTitle = config.showTitle !== false
+  const pauseControl = data ? (
+    <PauseControl
+      pluginId={ID}
+      config={config}
+      paused={data.paused}
+      pausedUntil={data.pausedUntil}
+      onChanged={reload}
+      onError={setActionError}
+    />
+  ) : null
 
   return (
     <N64Frame
@@ -84,30 +62,15 @@ function Widget({ config }: PluginWidgetProps) {
       loading={loading}
       configured={configured}
       hasData={Boolean(data)}
-      right={
+      right={showTitle ? pauseControl : null}
+      footer={
         data ? (
-          <span
-            title={
-              data.paused
-                ? data.pausedUntil
-                  ? t('paused_until', { t: fmtTime(data.pausedUntil, locale) })
-                  : t('filter_paused')
-                : t('filter_active')
-            }
-            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, minWidth: 0 }}
-          >
-            <N64Dot color={data.paused ? N64_COLOR.warn : N64_COLOR.ok} />
-            {data.paused ? (
-              <span style={{ color: N64_COLOR.warn, whiteSpace: 'nowrap' }}>
-                {data.pausedUntil ? t('paused_until', { t: fmtTime(data.pausedUntil, locale) }) : t('filter_paused')}
-              </span>
-            ) : null}
-            {adminKey ? (
-              <button type="button" style={btn} disabled={busy} onClick={() => void toggle()}>
-                {data.paused ? t('resume') : t('pause_10')}
-              </button>
-            ) : null}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 10, color: 'var(--text-muted)', flex: 'none' }}>
+            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {t('list_size', { n: fmtInt(data.listSize, locale) })}
+            </span>
+            {showTitle ? null : pauseControl}
+          </div>
         ) : null
       }
     >
@@ -152,7 +115,6 @@ function Widget({ config }: PluginWidgetProps) {
               ))}
             </N64Section>
           ) : null}
-          <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{t('list_size', { n: fmtInt(data.listSize, locale) })}</div>
         </>
       ) : null}
     </N64Frame>
@@ -198,7 +160,7 @@ export const meta: PluginMeta = {
   id: ID,
   name: 'Node64 DNS-Filter',
   description:
-    'DNS64 aus Node64 (ipv64.net): Anfragen, Sperrquote, Verlauf, meistgesperrte Adressen und aktivste Geräte; Filter auf Knopfdruck 10 Minuten pausieren. Ersatz für das AdGuard-Widget.',
+    'DNS64 aus Node64 (ipv64.net): Anfragen, Sperrquote, Verlauf, meistgesperrte Adressen und aktivste Geräte; Filter für 10 Minuten oder bis zum Wiedereinschalten pausieren. Ersatz für das AdGuard-Widget.',
   version: VERSION,
   author: 'SelfDashboard',
   category: 'network',
