@@ -11,7 +11,9 @@ import {
 } from '@/lib/pluginVolumeLoad'
 import { useDashboardStore } from '@/lib/store'
 import { t } from '@/lib/i18n'
+import { displayPluginMeta } from '@/lib/pluginMetaI18n'
 import { useCanUsePlugin } from '@/components/layout/AuthUserMenu'
+import { ConfirmTwiceDialog } from '@/components/ui/ConfirmTwiceDialog'
 import { PluginConfigModal } from '@/components/ui/PluginConfigModal'
 import { Portal } from '@/components/ui/Portal'
 import type { PluginInstance } from '@/types'
@@ -157,6 +159,7 @@ function Stepper({ label, value, canDec, canInc, onDec, onInc }: {
 export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Props) {
   const [hovering, setHovering] = useState(false)
   const [configOpen, setConfigOpen] = useState(false)
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const [copyOpen, setCopyOpen] = useState(false)
   const [copiedTo, setCopiedTo] = useState<string | null>(null)
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null)
@@ -166,6 +169,7 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
     if (!editMode) {
       setPanelOpen(false)
       setCopyOpen(false)
+      setConfirmRemove(false)
     }
   }, [editMode])
   useEffect(() => {
@@ -278,6 +282,16 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
     }
   }
 
+  const tileName = registered ? displayPluginMeta(registered.meta, locale).name : instance.pluginId
+  const removeDialog = confirmRemove ? (
+    <ConfirmTwiceDialog
+      question={t(locale, 'confirmDeleteTile').replace('{name}', () => tileName)}
+      hint={t(locale, 'confirmDeleteTileHint')}
+      onConfirm={() => removePlugin(instance.instanceId)}
+      onCancel={() => setConfirmRemove(false)}
+    />
+  ) : null
+
   if (!pluginAllowed) {
     return (
       <div className="widget-panel h-full" style={{ alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 12 }}>
@@ -287,10 +301,11 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
             : `Plugin “${instance.pluginId}” is not allowed for your account.`}
         </p>
         {editMode ? (
-          <button className="btn-ghost" style={{ marginTop: '8px', fontSize: '12px' }} onClick={() => removePlugin(instance.instanceId)}>
+          <button className="btn-ghost" style={{ marginTop: '8px', fontSize: '12px' }} onClick={() => setConfirmRemove(true)}>
             {t(locale, 'removeWidget')}
           </button>
         ) : null}
+        {removeDialog}
       </div>
     )
   }
@@ -309,9 +324,10 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
         <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
           {t(locale, 'pluginNotFound')} <strong>{instance.pluginId}</strong>
         </p>
-        <button className="btn-ghost" style={{ marginTop: '8px', fontSize: '12px' }} onClick={() => removePlugin(instance.instanceId)}>
+        <button className="btn-ghost" style={{ marginTop: '8px', fontSize: '12px' }} onClick={() => setConfirmRemove(true)}>
           {t(locale, 'removeWidget')}
         </button>
+        {removeDialog}
       </div>
     )
   }
@@ -376,7 +392,7 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
               <SlidersHorizontal size={11} />
             </button>
             <button
-              onClick={() => removePlugin(instance.instanceId)}
+              onClick={() => setConfirmRemove(true)}
               title={t(locale, 'removeWidget')}
               aria-label={t(locale, 'removeWidget')}
               style={iconBtn(false)}
@@ -385,6 +401,8 @@ export function WidgetWrapper({ instance, editMode, layoutMode = 'desktop' }: Pr
             </button>
           </div>
         )}
+
+        {removeDialog}
 
         {/* Menü „Größe & Darstellung“ (Portal: entkommt overflow:hidden der Kachel) */}
         {editMode && panelOpen && panelPos && (

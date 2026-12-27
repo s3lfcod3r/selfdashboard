@@ -8,6 +8,13 @@ Neueste Version zuerst. Ausführliche Plugin- und API-Notizen (datierte Einträg
 
 ---
 
+## 2.3.2 · December 2026 🛟
+- 🇬🇧 **Two-step confirmation before deleting:** removing a tile (✕ in edit mode) or a whole dashboard now asks twice; Cancel is preselected, and Esc or a click outside deletes nothing. **New image.**
+- 🇩🇪 **Doppelte Rückfrage vor dem Löschen:** Beim Entfernen einer Kachel (✕ im Bearbeitungsmodus) oder eines ganzen Dashboards wird jetzt zweimal nachgefragt; „Abbrechen“ ist vorausgewählt, Esc oder ein Klick daneben löscht nichts. **Neues Image.**
+- 📄 [docs/CHANGELOG.md](docs/CHANGELOG.md)
+
+---
+
 ## 2.3.1 · December 2026 📐
 - 🇬🇧 **Size & appearance menu now opens next to the tile** (right, else left, below or above), so you see the tile change while adjusting it. Plugins: **App Bookmarks 1.8.0** — the grid fits every link into the tile at any size (text shrinks, very small tiles switch to icons only, no scrollbar; “fixed tile size” keeps the old behaviour), source restored to the repo; **Fritzbox Internet Verlauf 2.6.0** — compact view for small tiles: current down/up speed in large print over a mini chart, peak line when there is room; **Selfstream · Emby · Jellyfin 1.5.0** — adapts to the tile: one line, card with title, episode (S2E05 · name) or year and progress bar, or with device · app · playback method on large tiles. **New image + Plugin Store → Update.**
 - 🇩🇪 **Menü „Größe & Darstellung“ öffnet jetzt neben der Kachel** (rechts, sonst links, darunter oder darüber), damit man die Kachel beim Einstellen sieht. Plugins: **App-Lesezeichen 1.8.0** — das Raster passt alle Links in jeder Größe in die Kachel (Schrift wird kleiner, sehr kleine Kacheln zeigen nur Symbole, kein Scrollbalken; „feste Kachelgröße“ behält das alte Verhalten), Quelle wieder im Repo; **Fritzbox Internet Verlauf 2.6.0** — Kompakt-Ansicht für kleine Kacheln: aktueller Down-/Upload groß über einem Mini-Verlauf, Peak-Zeile wenn Platz ist; **Selfstream · Emby · Jellyfin 1.5.0** — passt sich der Kachel an: eine Zeile, Karte mit Titel, Folge (S2E05 · Name) oder Jahr und Fortschrittsbalken, oder groß mit Gerät · App · Wiedergabeart. **Neues Image + Plugin-Store → Aktualisieren.**

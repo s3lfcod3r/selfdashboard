@@ -8,6 +8,7 @@ import { useDashboardStore } from '@/lib/store'
 import { themes } from '@/lib/themes'
 import { t, pickLabel } from '@/lib/i18n'
 import { Portal } from '@/components/ui/Portal'
+import { ConfirmTwiceDialog } from '@/components/ui/ConfirmTwiceDialog'
 import { usePollingActive } from '@/hooks/usePollingActive'
 import type { ThemeId } from '@/types'
 import type { Locale } from '@/lib/i18n'
@@ -120,6 +121,7 @@ function DashboardIcon({ icon, size = 24 }: { icon: string; size?: number }) {
 
 export function SettingsModal({ open, onClose }: Props) {
   const router = useRouter()
+  const [dashboardToDelete, setDashboardToDelete] = useState<string | null>(null)
   const locale = useDashboardStore((s) => s.locale)
   const setLocale = useDashboardStore((s) => s.setLocale)
   const unitSystem = useDashboardStore((s) => s.unitSystem)
@@ -327,7 +329,9 @@ export function SettingsModal({ open, onClose }: Props) {
     onClose()
   }
 
+  const pendingDashboard = dashboards.find((d) => d.id === dashboardToDelete)
   const handleRemoveDashboard = (id: string) => {
+    setDashboardToDelete(null)
     const remaining = dashboards.filter((d) => d.id !== id)
     if (remaining.length === 0) return
     removeDashboard(id)
@@ -830,7 +834,7 @@ export function SettingsModal({ open, onClose }: Props) {
                                 {dashboards.length > 1 && (
                                   <button
                                     type="button"
-                                    onClick={() => handleRemoveDashboard(d.id)}
+                                    onClick={() => setDashboardToDelete(d.id)}
                                     title={locale === 'de' ? 'Löschen' : 'Delete'}
                                     style={{
                                       background: 'var(--surface)',
@@ -1566,6 +1570,14 @@ export function SettingsModal({ open, onClose }: Props) {
           </div>
         </div>
       </div>
+      {pendingDashboard && (
+        <ConfirmTwiceDialog
+          question={t(locale, 'confirmDeleteDashboard').replace('{name}', () => pendingDashboard.name)}
+          hint={t(locale, 'confirmDeleteDashboardHint').replace('{count}', String(pendingDashboard.plugins.length))}
+          onConfirm={() => handleRemoveDashboard(pendingDashboard.id)}
+          onCancel={() => setDashboardToDelete(null)}
+        />
+      )}
     </Portal>
   )
 }
